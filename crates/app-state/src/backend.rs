@@ -216,7 +216,6 @@ async fn supervise(
         supervise_personal(transport, events).await;
         return;
     }
-    let _ = Capabilities::for_context(context);
     let home = loop {
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,

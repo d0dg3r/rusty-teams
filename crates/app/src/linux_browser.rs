@@ -243,8 +243,29 @@ pub fn start_with_profiles(
     chrome_profile: &str,
     firefox_profile: &str,
 ) -> Arc<dyn session::Transport> {
-    let browser = match browser::Browser::detect_with_profile_names(chrome_profile, firefox_profile)
-    {
+    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, false)
+}
+
+/// Personal Teams Free: profile isolation plus `teams.live.com` start URLs.
+pub fn start_personal(
+    endpoint: &str,
+    chrome_profile: &str,
+    firefox_profile: &str,
+) -> Arc<dyn session::Transport> {
+    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, true)
+}
+
+fn start_with_profiles_and_surface(
+    endpoint: &str,
+    chrome_profile: &str,
+    firefox_profile: &str,
+    personal: bool,
+) -> Arc<dyn session::Transport> {
+    let browser = match if personal {
+        browser::Browser::detect_personal(chrome_profile, firefox_profile)
+    } else {
+        browser::Browser::detect_with_profile_names(chrome_profile, firefox_profile)
+    } {
         Ok(browser) => browser,
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");

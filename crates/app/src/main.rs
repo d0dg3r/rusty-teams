@@ -167,11 +167,18 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start_with_profiles(
-            session::DEFAULT_ENDPOINT,
-            account.chrome_profile_name(),
-            account.firefox_profile_name(),
-        );
+        return match account.context {
+            app_base::account_context::TeamsContext::Personal => linux_browser::start_personal(
+                session::DEFAULT_ENDPOINT,
+                account.chrome_profile_name(),
+                account.firefox_profile_name(),
+            ),
+            app_base::account_context::TeamsContext::Work => linux_browser::start_with_profiles(
+                session::DEFAULT_ENDPOINT,
+                account.chrome_profile_name(),
+                account.firefox_profile_name(),
+            ),
+        };
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),

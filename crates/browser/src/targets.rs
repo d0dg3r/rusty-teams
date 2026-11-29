@@ -34,6 +34,8 @@ pub enum App {
 
 /// Apps the managed browser launches for a work session.
 pub const APPS: [App; 1] = [App::Teams];
+/// Apps the managed browser launches for a personal Teams Free session.
+pub const PERSONAL_APPS: [App; 1] = [App::Personal];
 /// Every known Teams surface, including personal, for tab classification.
 const KNOWN_APPS: [App; 2] = [App::Teams, App::Personal];
 
@@ -201,7 +203,7 @@ pub(crate) fn closable_tab_ids(tabs: &[Tab], attached: &HashSet<String>) -> Vec<
         })
         .map(|tab| tab.id.clone())
         .collect();
-    for app in APPS {
+    for app in KNOWN_APPS {
         let mut candidates: Vec<&Tab> = tabs.iter().filter(|tab| tab.app == Some(app)).collect();
         candidates.sort_by_key(|tab| (!attached.contains(&tab.id), tab.parked));
         let Some((keep, rest)) = candidates.split_first() else {

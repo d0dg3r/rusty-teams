@@ -84,14 +84,16 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
 }
 
 async fn park(transport: &session::CdpTransport, mcas: bool) -> session::Result<bool> {
-    let app = session::App::Teams;
-    let Some((control, _)) = transport.open(app, false).await? else {
-        return Ok(false);
-    };
-    control
-        .call("Page.navigate", json!({ "url": app.park_url(mcas) }))
-        .await?;
-    Ok(true)
+    for app in [session::App::Teams, session::App::Personal] {
+        let Some((control, _)) = transport.open(app, false).await? else {
+            continue;
+        };
+        control
+            .call("Page.navigate", json!({ "url": app.park_url(mcas) }))
+            .await?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
 use crate::launch::{LaunchRequest, Launcher, SystemLauncher};
-use crate::targets::{self, APPS, App, LoginState, Mode, Tab, VersionInfo};
+use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
@@ -82,6 +82,8 @@ struct Inner {
     mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
+    /// Work or personal surface(s) this browser session opens and parks.
+    apps: &'static [App],
 }
 
 #[derive(Clone)]
@@ -108,7 +110,11 @@ fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
-    APPS.iter()
+    start_urls_for(&APPS, mcas)
+}
+
+pub(crate) fn start_urls_for(apps: &[App], mcas: bool) -> Vec<String> {
+    apps.iter()
         .map(|app| app.start_url(mcas).to_owned())
         .collect()
 }
@@ -143,15 +149,39 @@ impl Browser {
         )?))
     }
 
+    /// Like [`detect_with_profile_names`], launching `teams.live.com` for personal context.
+    pub fn detect_personal(
+        chrome_profile: &str,
+        firefox_profile: &str,
+    ) -> Result<Browser, BrowserError> {
+        Ok(Browser::with_apps(
+            Config::detect_with_profile_names(chrome_profile, firefox_profile)?,
+            &PERSONAL_APPS,
+        ))
+    }
+
     pub fn new(config: Config) -> Browser {
+        Browser::with_apps(config, &APPS)
+    }
+
+    pub fn with_apps(config: Config, apps: &'static [App]) -> Browser {
         let launcher = Arc::new(SystemLauncher::new(config.clone()));
-        Browser::with_launcher(config, launcher, Timeouts::default())
+        Browser::with_launcher_apps(config, launcher, Timeouts::default(), apps)
     }
 
     pub fn with_launcher(
         config: Config,
         launcher: Arc<dyn Launcher>,
         timeouts: Timeouts,
+    ) -> Browser {
+        Browser::with_launcher_apps(config, launcher, timeouts, &APPS)
+    }
+
+    pub fn with_launcher_apps(
+        config: Config,
+        launcher: Arc<dyn Launcher>,
+        timeouts: Timeouts,
+        apps: &'static [App],
     ) -> Browser {
         let bidi = (config.engine == Engine::Firefox).then(|| Bidi::new(config.port));
         let mcas = AtomicBool::new(mcas_marker(&config).exists());
@@ -164,6 +194,7 @@ impl Browser {
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
                 mcas,
+                apps,
             }),
         }
     }
@@ -430,7 +461,8 @@ impl Browser {
         self.stop_locked(false).await?;
         // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
         // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.launch_with_urls_locked(false, start_urls(false)).await
+        self.launch_with_urls_locked(false, start_urls_for(self.inner.apps, false))
+            .await
     }
 
     pub async fn headless(&self) -> Result<(), BrowserError> {
@@ -489,7 +521,7 @@ impl Browser {
     async fn ensure_tabs_locked(&self) -> Result<(), BrowserError> {
         let tabs = self.tabs().await?;
         let login_open = tabs.iter().any(|tab| tab.login);
-        for app in APPS {
+        for app in self.inner.apps.iter().copied() {
             if targets::app_tab(&tabs, app).is_none() && !login_open {
                 self.open_tab(app).await?;
             }
@@ -555,8 +587,11 @@ impl Browser {
     }
 
     async fn launch_locked(&self, headless: bool) -> Result<(), BrowserError> {
-        self.launch_with_urls_locked(headless, start_urls(self.behind_mcas()))
-            .await
+        self.launch_with_urls_locked(
+            headless,
+            start_urls_for(self.inner.apps, self.behind_mcas()),
+        )
+        .await
     }
 
     async fn launch_with_urls_locked(
@@ -772,6 +807,10 @@ mod tests {
     fn only_teams_starts() {
         assert_eq!(start_urls(false), ["https://teams.cloud.microsoft/"]);
         assert_eq!(start_urls(true), ["https://teams.cloud.microsoft.mcas.ms/"]);
+        assert_eq!(
+            start_urls_for(&PERSONAL_APPS, false),
+            ["https://teams.live.com/"]
+        );
     }
 
     #[test]
