@@ -14,6 +14,7 @@ use crate::native::NativeHttp;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
 use crate::scope::Scope;
 use crate::transport::{CdpTransport, Transport};
+use crate::trusted_url::may_carry_credentials;
 
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
@@ -148,11 +149,22 @@ impl Session {
         Ok(response)
     }
 
+    /// Requests with credentials to a host outside [`crate::trusted_url::MICROSOFT_HOSTS`] answer status 0 and are never sent.
     pub async fn batch(&self, requests: &[Request], scope: &Scope) -> Result<Vec<ApiResponse>> {
         let mut results: Vec<Option<ApiResponse>> = vec![None; requests.len()];
-        let mut pending: Vec<usize> = (0..requests.len()).collect();
+        let mut pending: Vec<usize> = Vec::with_capacity(requests.len());
+        for (index, request) in requests.iter().enumerate() {
+            if request.anonymous || may_carry_credentials(&request.url) {
+                pending.push(index);
+            } else {
+                results[index] = Some(refused_untrusted_host());
+            }
+        }
         let mut forced_here = false;
         for attempt in 0..=self.config.max_throttle_retries {
+            if pending.is_empty() {
+                break;
+            }
             let batch: Vec<&Request> = pending.iter().map(|&index| &requests[index]).collect();
             let answers = match self.run_with_fresh_token(&batch, scope).await {
                 Ok(answers) => answers,
@@ -334,6 +346,60 @@ impl Session {
         .to_string()
     }
 
+    /// Runs one CDP method in the app tab, opening the tab when needed.
+    pub(crate) async fn cdp_in(
+        &self,
+        app: App,
+        method: &str,
+        params: Value,
+    ) -> Result<Option<Value>> {
+        let mut slot = self.tabs[&app].lock().await;
+        if slot.is_none() {
+            let Some((control, _)) = self.transport.open(app, false).await? else {
+                return Ok(None);
+            };
+            *slot = Some(control);
+        }
+        let control = slot.as_ref().expect("connection set above");
+        let outcome = control.call(method, params).await;
+        if outcome.is_err() {
+            *slot = None;
+        }
+        outcome.map(Some)
+    }
+
+    /// Whether [`Session::persist_msal_key`] can run on this transport.
+    pub fn can_persist_msal_key(&self) -> bool {
+        self.transport.supports_cdp()
+    }
+
+    /// Gives MSAL's session-cookie cache key an expiry so the next start can still read the token
+    /// cache. Works over CDP for WebView2 and for a managed Chrome session.
+    pub async fn persist_msal_key(&self) -> Result<bool> {
+        if !self.can_persist_msal_key() {
+            return Ok(false);
+        }
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let Some(cookies) = self
+            .cdp_in(App::Teams, "Storage.getCookies", json!({}))
+            .await?
+        else {
+            return Ok(false);
+        };
+        let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
+            return Ok(false);
+        };
+        let Some(_) = self
+            .cdp_in(App::Teams, "Storage.setCookies", params)
+            .await?
+        else {
+            return Ok(false);
+        };
+        Ok(true)
+    }
+
     pub(crate) async fn evaluate_in(&self, app: App, expression: &str) -> Result<Option<Value>> {
         let mut slot = self.tabs[&app].lock().await;
         if slot.is_none() {
@@ -377,6 +443,14 @@ pub struct TabHold {
 impl Drop for TabHold {
     fn drop(&mut self) {
         self.transport.hold(self.app, false);
+    }
+}
+
+fn refused_untrusted_host() -> ApiResponse {
+    ApiResponse {
+        status: 0,
+        body: Value::String("refused: credentials only go to Microsoft hosts over https".into()),
+        retry_after: None,
     }
 }
 
@@ -427,6 +501,24 @@ mod tests {
         fn hold(&self, app: App, held: bool) {
             self.holds.lock().unwrap().push((app, held));
         }
+    }
+
+    #[tokio::test]
+    async fn credentials_never_leave_for_a_foreign_host() {
+        let session =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        let answers = session
+            .batch(
+                &[Request::binary_get(
+                    "https://evil.com\\.asyncgw.teams.microsoft.com/x",
+                )],
+                &Scope::graph("x"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answers[0].status, 0);
     }
 
     #[tokio::test]

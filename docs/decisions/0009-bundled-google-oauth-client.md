@@ -17,10 +17,12 @@ Official release builds compile in the project Desktop client id and client secr
 
 Local Linux installs use `scripts/install-linux-local.sh`, which rebuilds with `.env.google.local` when present and **requires** both `TEAMS_GOOGLE_CLIENT_ID` and `TEAMS_GOOGLE_CLIENT_SECRET`. Google Cloud Desktop clients issue a secret; without it, token refresh fails and the week grid stays empty after the first access token expires. A true public client with an empty secret remains allowed at runtime in code, but the local install gate does not ship that path.
 
+A client id and secret saved in Settings override both the environment and this compiled client (ADR 0026). When those fields are empty, this decision still applies.
+
 ## Consequences
 
 - Connect works from a Dock-started macOS `.app` and from Windows/Linux installers without a terminal.
 - The project owns the Google Cloud consent screen and verification path for the sensitive `calendar` scope.
 - Local `cargo run` without id/secret stays Outlook-only unless the developer exports the env vars.
-- The client id is visible in the binary; the secret must never appear in UI, logs, or the store.
+- The client id is visible in the binary; the secret must never appear in UI, logs, or the store. A secret the user types is stored in the OS keyring (ADR 0026) and is not shown again after save.
 - Refresh failures surface as a Google calendar load failure (banner + retry), not a silent empty week.
