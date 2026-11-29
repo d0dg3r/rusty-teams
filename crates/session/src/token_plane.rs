@@ -16,7 +16,7 @@ pub enum TokenTransport {
     PageFetch,
 }
 
-/// Resource scopes the work client expects. Personal scopes are filled from a live capture.
+/// Transport rule and work resource scopes for a context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenPlane {
     pub transport: TokenTransport,

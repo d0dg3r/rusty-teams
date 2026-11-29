@@ -25,7 +25,8 @@ Observing the lawful web client and implementing an independent interoperable cl
 
 ## Consequences
 
-- Personal users stop looping and see that a work or school account is required until #169 lands.
+- Personal users stop looping and see that a work or school account is required until #169 lands. The banner's sign-in action lets them switch to a work account without deleting the profile.
+- Until the `teams.live.com` protocol is captured, only `--demo-personal` runs the personal context. Context detection, the personal browser profile and the personal database are not wired into a live start yet.
 - Implementation is staged and blocked on `#169` `status: accepted` for feature PRs.
 - Maintenance cost rises: two protocol stacks. Undocumented consumer endpoints can break without notice.
 - Multi-account UI stays out of #169. Guest org switch remains work-only.

@@ -13,7 +13,7 @@ use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
 use crate::launch::{LaunchRequest, Launcher, SystemLauncher};
-use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
+use crate::targets::{self, APPS, App, LoginState, Mode, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
@@ -109,11 +109,7 @@ fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
-    start_urls_for(&APPS, mcas)
-}
-
-pub(crate) fn start_urls_for(apps: &[App], mcas: bool) -> Vec<String> {
+pub(crate) fn start_urls(apps: &[App], mcas: bool) -> Vec<String> {
     apps.iter()
         .map(|app| app.start_url(mcas).to_owned())
         .collect()
@@ -136,28 +132,6 @@ fn random_u64() -> u64 {
 impl Browser {
     pub fn detect() -> Result<Browser, BrowserError> {
         Ok(Browser::new(Config::detect()?))
-    }
-
-    /// Managed browser with an account-/context-specific profile directory (ADR 0027).
-    pub fn detect_with_profile_names(
-        chrome_profile: &str,
-        firefox_profile: &str,
-    ) -> Result<Browser, BrowserError> {
-        Ok(Browser::new(Config::detect_with_profile_names(
-            chrome_profile,
-            firefox_profile,
-        )?))
-    }
-
-    /// Like [`detect_with_profile_names`], launching `teams.live.com` for personal context.
-    pub fn detect_personal(
-        chrome_profile: &str,
-        firefox_profile: &str,
-    ) -> Result<Browser, BrowserError> {
-        Ok(Browser::with_apps(
-            Config::detect_with_profile_names(chrome_profile, firefox_profile)?,
-            &PERSONAL_APPS,
-        ))
     }
 
     pub fn new(config: Config) -> Browser {
@@ -461,7 +435,7 @@ impl Browser {
         self.stop_locked(false).await?;
         // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
         // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.launch_with_urls_locked(false, start_urls_for(self.inner.apps, false))
+        self.launch_with_urls_locked(false, start_urls(self.inner.apps, false))
             .await
     }
 
@@ -541,7 +515,7 @@ impl Browser {
     async fn try_dedupe_app_tabs(&self) -> Result<(), BrowserError> {
         let tabs = self.tabs().await?;
         if let Some(bidi) = &self.inner.bidi {
-            for id in targets::closable_tab_ids(&tabs, &Default::default()) {
+            for id in targets::closable_tab_ids(&tabs, self.inner.apps, &Default::default()) {
                 bidi.close_tab(&id).await?;
             }
             return Ok(());
@@ -558,7 +532,7 @@ impl Browser {
         )
         .await?;
         let attached = targets::attached_target_ids(&result);
-        for id in targets::closable_tab_ids(&tabs, &attached) {
+        for id in targets::closable_tab_ids(&tabs, self.inner.apps, &attached) {
             let path = format!("/json/close/{id}");
             http::request(self.inner.config.port, "GET", &path, HTTP_TIMEOUT).await?;
         }
@@ -587,11 +561,8 @@ impl Browser {
     }
 
     async fn launch_locked(&self, headless: bool) -> Result<(), BrowserError> {
-        self.launch_with_urls_locked(
-            headless,
-            start_urls_for(self.inner.apps, self.behind_mcas()),
-        )
-        .await
+        self.launch_with_urls_locked(headless, start_urls(self.inner.apps, self.behind_mcas()))
+            .await
     }
 
     async fn launch_with_urls_locked(
@@ -805,10 +776,13 @@ mod tests {
 
     #[test]
     fn only_teams_starts() {
-        assert_eq!(start_urls(false), ["https://teams.cloud.microsoft/"]);
-        assert_eq!(start_urls(true), ["https://teams.cloud.microsoft.mcas.ms/"]);
+        assert_eq!(start_urls(&APPS, false), ["https://teams.cloud.microsoft/"]);
         assert_eq!(
-            start_urls_for(&PERSONAL_APPS, false),
+            start_urls(&APPS, true),
+            ["https://teams.cloud.microsoft.mcas.ms/"]
+        );
+        assert_eq!(
+            start_urls(&crate::targets::PERSONAL_APPS, false),
             ["https://teams.live.com/"]
         );
     }

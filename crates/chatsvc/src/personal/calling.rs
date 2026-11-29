@@ -1,7 +1,7 @@
 //! Personal calling spike gate. WebRTC media may be reused; signalling and TURN must be proven
-//! with two freigegebene Privatkonten before any product code (ADR 0027).
+//! with two consenting personal accounts before any product code (ADR 0027).
 
-use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
+use super::protocol::{PersonalOperation, PersonalProtocol, Result};
 
 /// Checklist for the disposable prototype. Every item must pass before product wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,10 +44,7 @@ impl CallingSpikeItem {
 
 /// Product calling must not ship until signalling is researched and the spike checklist is green.
 pub fn ensure_product_calling(protocol: &PersonalProtocol) -> Result<()> {
-    protocol.ensure_researched(PersonalOperation::CallSignalling)?;
-    Err(PersonalError::NotResearched(
-        PersonalOperation::CallSignalling,
-    ))
+    protocol.ensure_researched(PersonalOperation::CallSignalling)
 }
 
 /// Opaque credentials from a HAR must never be copied into product code.

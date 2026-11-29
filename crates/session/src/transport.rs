@@ -100,7 +100,6 @@ impl Transport for CdpTransport {
                 login_pending: has_login_tab(&targets),
                 app_tab_open: App::ALL
                     .iter()
-                    .chain(App::PERSONAL.iter())
                     .any(|&app| find_app_tab(&targets, app).is_some()),
             })
         })

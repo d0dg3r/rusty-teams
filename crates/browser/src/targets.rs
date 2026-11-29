@@ -192,7 +192,11 @@ pub(crate) fn attached_target_ids(result: &serde_json::Value) -> HashSet<String>
         .collect()
 }
 
-pub(crate) fn closable_tab_ids(tabs: &[Tab], attached: &HashSet<String>) -> Vec<String> {
+pub(crate) fn closable_tab_ids(
+    tabs: &[Tab],
+    apps: &[App],
+    attached: &HashSet<String>,
+) -> Vec<String> {
     let mut duplicates: Vec<String> = tabs
         .iter()
         .filter(|tab| !attached.contains(&tab.id))
@@ -203,7 +207,7 @@ pub(crate) fn closable_tab_ids(tabs: &[Tab], attached: &HashSet<String>) -> Vec<
         })
         .map(|tab| tab.id.clone())
         .collect();
-    for app in KNOWN_APPS {
+    for &app in apps {
         let mut candidates: Vec<&Tab> = tabs.iter().filter(|tab| tab.app == Some(app)).collect();
         candidates.sort_by_key(|tab| (!attached.contains(&tab.id), tab.parked));
         let Some((keep, rest)) = candidates.split_first() else {
@@ -353,9 +357,9 @@ mod tests {
             page("l", "https://login.microsoftonline.com/"),
         ];
         let attached: HashSet<String> = ["b".to_owned()].into();
-        assert_eq!(closable_tab_ids(&tabs, &attached), ["o", "a", "c"]);
+        assert_eq!(closable_tab_ids(&tabs, &APPS, &attached), ["o", "a", "c"]);
         let both: HashSet<String> = ["a".to_owned(), "b".to_owned(), "o".to_owned()].into();
-        assert_eq!(closable_tab_ids(&tabs, &both), ["c"]);
+        assert_eq!(closable_tab_ids(&tabs, &APPS, &both), ["c"]);
     }
 
     #[test]
@@ -365,7 +369,7 @@ mod tests {
             page("a", "https://teams.cloud.microsoft/v2/"),
             page("b", "https://teams.cloud.microsoft/v2/"),
         ];
-        assert_eq!(closable_tab_ids(&tabs, &HashSet::new()), ["b", "p"]);
+        assert_eq!(closable_tab_ids(&tabs, &APPS, &HashSet::new()), ["b", "p"]);
     }
 
     #[test]

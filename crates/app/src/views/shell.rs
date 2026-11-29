@@ -1161,6 +1161,7 @@ impl Render for AppShell {
                                 let signing_in = matches!(
                                     state.connection,
                                     crate::backend::ConnectionState::LoginRequired
+                                        | crate::backend::ConnectionState::UnsupportedAccount
                                 ) || matches!(
                                     state.browser_sign_in,
                                     crate::browser_sign_in::BrowserSignInState::AwaitingSignIn

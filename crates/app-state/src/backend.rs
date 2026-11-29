@@ -1,8 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_base::account_context::TeamsContext;
-use app_base::capabilities::Capabilities;
 use calling::EngineEvent;
 use chatsvc::{
     Calendar, CalendarEvent, EventKind, MessageEvent, Pins, Realtime, RealtimeConfig,
@@ -23,6 +21,8 @@ pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
+// Long enough not to wake the parked tab often, short enough to pick up a switch to a work account.
+const UNSUPPORTED_ACCOUNT_RETRY: Duration = Duration::from_secs(60);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const PINS_INTERVAL: Duration = Duration::from_secs(90);
@@ -37,6 +37,7 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
 ];
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
 const MAX_ERROR_CHARS: usize = 120;
+const IMAGE_DIRECTORY: &str = "images";
 const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,9 +114,6 @@ pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
         session::Error::NoBrowser { .. } => ConnectionState::NoBrowser,
         session::Error::NoAppTab => ConnectionState::NoAppTab,
-        session::Error::LoginRequired(detail) if session::is_consumer_token_refused(detail) => {
-            ConnectionState::UnsupportedAccount
-        }
         session::Error::NoFreshToken { detail, .. }
             if session::is_consumer_token_refused(detail) =>
         {
@@ -123,9 +121,6 @@ pub fn classify_session_error(error: &session::Error) -> ConnectionState {
         }
         session::Error::LoginRequired(_) | session::Error::NoFreshToken { .. } => {
             ConnectionState::LoginRequired
-        }
-        other if session::is_consumer_token_refused(&other.to_string()) => {
-            ConnectionState::UnsupportedAccount
         }
         other => ConnectionState::Failed(shorten(&other.to_string())),
     }
@@ -138,9 +133,9 @@ pub fn classify_core_error(error: &teams_core::Error) -> ConnectionState {
     }
 }
 
-fn image_directory_for(context: TeamsContext) -> Option<std::path::PathBuf> {
+fn image_directory() -> Option<std::path::PathBuf> {
     directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
-        .map(|directories| directories.data_local_dir().join(context.image_directory()))
+        .map(|directories| directories.data_local_dir().join(IMAGE_DIRECTORY))
 }
 
 fn shorten(text: &str) -> String {
@@ -171,24 +166,6 @@ pub fn start(
     activity: watch::Receiver<bool>,
     guest_tenant: Option<String>,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
-    start_with_context(
-        store,
-        transport,
-        ringable,
-        activity,
-        guest_tenant,
-        TeamsContext::Work,
-    )
-}
-
-pub fn start_with_context(
-    store: Arc<Store>,
-    transport: Arc<dyn Transport>,
-    ringable: bool,
-    activity: watch::Receiver<bool>,
-    guest_tenant: Option<String>,
-    context: TeamsContext,
-) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     crate::runtime::handle().spawn(supervise(
         store,
@@ -196,7 +173,6 @@ pub fn start_with_context(
         ringable,
         activity,
         guest_tenant,
-        context,
         sender,
     ));
     receiver
@@ -208,25 +184,14 @@ async fn supervise(
     ringable: bool,
     activity: watch::Receiver<bool>,
     guest_tenant: Option<String>,
-    context: TeamsContext,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
-    if matches!(context, TeamsContext::Personal) {
-        supervise_personal(transport, events).await;
-        return;
-    }
     let home = loop {
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
-                let state = classify_session_error(&error);
-                let stop = matches!(state, ConnectionState::UnsupportedAccount);
-                let _ = events.send(BackendEvent::Connection(state));
-                if stop {
-                    // Personal MSA on the work path: do not reopen login or retry IC3 forever.
-                    std::future::pending::<()>().await;
-                }
+                let _ = events.send(BackendEvent::Connection(classify_session_error(&error)));
                 tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
@@ -248,7 +213,7 @@ async fn supervise(
         SyncEngine::new(graph, store.clone())
             .with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
     };
-    let engine = image_directory_for(context)
+    let engine = image_directory()
         .and_then(|directory| {
             build()
                 .with_image_dir(&directory, IMAGE_CACHE_MAX_BYTES)
@@ -283,35 +248,6 @@ async fn supervise(
     tokio::spawn(pins_loop(session, events.clone()));
     tokio::spawn(presence_resubscribe_loop(engine.clone()));
     refresh_loop(engine, events, nudges).await;
-}
-
-/// Personal context: attach to `teams.live.com` with page-fetch only. Do not start work IC3 /
-/// Graph / org / presence / calling loops until the personal protocol is researched (#169).
-async fn supervise_personal(transport: Arc<dyn Transport>, events: EventSender) {
-    let caps = Capabilities::personal();
-    assert!(!caps.teams_and_channels);
-    assert!(!caps.mcp_agents);
-    loop {
-        match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
-            Ok(_session) => {
-                // Session is ready for page-fetch research; product sync is not implemented yet.
-                let _ = events.send(BackendEvent::Connection(
-                    ConnectionState::UnsupportedAccount,
-                ));
-                // Stay parked: re-prompting work login would loop. Wait forever unless the process exits.
-                std::future::pending::<()>().await;
-            }
-            Err(error) => {
-                let state = classify_session_error(&error);
-                let stop = matches!(state, ConnectionState::UnsupportedAccount);
-                let _ = events.send(BackendEvent::Connection(state));
-                if stop {
-                    std::future::pending::<()>().await;
-                }
-                tokio::time::sleep(CONNECT_RETRY).await;
-            }
-        }
-    }
 }
 
 /// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the
@@ -439,12 +375,12 @@ async fn refresh_loop(
             }
             Err(error) => {
                 let state = classify_core_error(&error);
-                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let retry = match state {
+                    ConnectionState::UnsupportedAccount => UNSUPPORTED_ACCOUNT_RETRY,
+                    _ => CONNECT_RETRY,
+                };
                 let _ = events.send(BackendEvent::Connection(state));
-                if stop {
-                    return;
-                }
-                tokio::time::sleep(CONNECT_RETRY).await;
+                tokio::time::sleep(retry).await;
             }
         }
     }
@@ -858,13 +794,6 @@ mod tests {
                     users only. Please do not use the /consumers endpoint to serve this request.)"
                     .into(),
             }),
-            ConnectionState::UnsupportedAccount
-        );
-        assert_eq!(
-            classify_session_error(&session::Error::LoginRequired(
-                "invalid_request: AADSTS9002332: Application 'ic3' is configured for Azure AD users only"
-                    .into()
-            )),
             ConnectionState::UnsupportedAccount
         );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);

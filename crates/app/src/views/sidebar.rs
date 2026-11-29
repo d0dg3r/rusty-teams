@@ -445,7 +445,9 @@ impl SidebarView {
                 }
             })
         });
-        let tab = if state.read(cx).start_on_channels {
+        let tab = if state.read(cx).start_on_channels
+            && state.read(cx).mode.capabilities().teams_and_channels
+        {
             SidebarTab::Channels
         } else {
             SidebarTab::Chats
@@ -528,6 +530,11 @@ impl SidebarView {
             return;
         }
         if tab == SidebarTab::Calendar && !self.state.read(cx).calendar_available() {
+            return;
+        }
+        if tab == SidebarTab::Channels
+            && !self.state.read(cx).mode.capabilities().teams_and_channels
+        {
             return;
         }
         let changed = self.tab != tab;

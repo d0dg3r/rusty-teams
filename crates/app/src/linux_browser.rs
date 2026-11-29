@@ -227,45 +227,8 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
-/// Work-profile browser (default Chromium/Firefox names).
-#[allow(dead_code)]
 pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
-    start_with_profiles(
-        endpoint,
-        browser::PROFILE_NAME,
-        browser::FIREFOX_PROFILE_NAME,
-    )
-}
-
-/// Same as [`start`], with account-/context-specific Chromium and Firefox profile names.
-pub fn start_with_profiles(
-    endpoint: &str,
-    chrome_profile: &str,
-    firefox_profile: &str,
-) -> Arc<dyn session::Transport> {
-    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, false)
-}
-
-/// Personal Teams Free: profile isolation plus `teams.live.com` start URLs.
-pub fn start_personal(
-    endpoint: &str,
-    chrome_profile: &str,
-    firefox_profile: &str,
-) -> Arc<dyn session::Transport> {
-    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, true)
-}
-
-fn start_with_profiles_and_surface(
-    endpoint: &str,
-    chrome_profile: &str,
-    firefox_profile: &str,
-    personal: bool,
-) -> Arc<dyn session::Transport> {
-    let browser = match if personal {
-        browser::Browser::detect_personal(chrome_profile, firefox_profile)
-    } else {
-        browser::Browser::detect_with_profile_names(chrome_profile, firefox_profile)
-    } {
+    let browser = match browser::Browser::detect() {
         Ok(browser) => browser,
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
