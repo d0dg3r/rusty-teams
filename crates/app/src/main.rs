@@ -59,7 +59,7 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
-    /// Demo fixtures without work-only Teams/channel chrome (ADR 0027).
+    /// Demo fixtures without work-only Teams/channel chrome (ADR 0025).
     demo_personal: bool,
     read_only: bool,
     database: Option<PathBuf>,

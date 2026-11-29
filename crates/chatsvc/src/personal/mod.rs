@@ -1,4 +1,4 @@
-//! Personal Teams Free protocol adapter (ADR 0027 / #169).
+//! Personal Teams Free protocol adapter (ADR 0025 / #169).
 //!
 //! Hosts, headers and payloads are not invented here. Fill them from a sanitised
 //! `teams.live.com` capture into `docs/research/internal-endpoints.md`, then implement

@@ -66,7 +66,7 @@ impl SessionConfig {
         }
     }
 
-    /// Personal Teams Free: page-fetch only, `teams.live.com` tab (ADR 0027).
+    /// Personal Teams Free: page-fetch only, `teams.live.com` tab (ADR 0025).
     pub fn for_personal() -> Self {
         SessionConfig {
             native_http: false,

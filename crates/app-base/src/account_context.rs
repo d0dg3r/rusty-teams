@@ -1,4 +1,4 @@
-//! Active Teams context for one signed-in Microsoft account (ADR 0027).
+//! Active Teams context for one signed-in Microsoft account (ADR 0025).
 //!
 //! Guest org switching remains a work-context detail via [`crate::orgs`].
 

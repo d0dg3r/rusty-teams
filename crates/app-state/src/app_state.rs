@@ -117,7 +117,7 @@ pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
     pub demo_sync: Option<std::time::Duration>,
-    /// Active Teams product path (ADR 0027). Default is work.
+    /// Active Teams product path (ADR 0025). Default is work.
     pub context: app_base::account_context::TeamsContext,
 }
 
