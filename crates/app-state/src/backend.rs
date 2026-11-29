@@ -195,7 +195,13 @@ async fn supervise(
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
-                let _ = events.send(BackendEvent::Connection(classify_session_error(&error)));
+                let state = classify_session_error(&error);
+                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let _ = events.send(BackendEvent::Connection(state));
+                if stop {
+                    // Personal MSA on the work path: do not reopen login or retry IC3 forever.
+                    std::future::pending::<()>().await;
+                }
                 tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
@@ -378,7 +384,12 @@ async fn refresh_loop(
                 let _ = events.send(BackendEvent::Synced(Utc::now()));
             }
             Err(error) => {
-                let _ = events.send(BackendEvent::Connection(classify_core_error(&error)));
+                let state = classify_core_error(&error);
+                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let _ = events.send(BackendEvent::Connection(state));
+                if stop {
+                    return;
+                }
                 tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
@@ -793,6 +804,13 @@ mod tests {
                     users only. Please do not use the /consumers endpoint to serve this request.)"
                     .into(),
             }),
+            ConnectionState::UnsupportedAccount
+        );
+        assert_eq!(
+            classify_session_error(&session::Error::LoginRequired(
+                "invalid_request: AADSTS9002332: Application 'ic3' is configured for Azure AD users only"
+                    .into()
+            )),
             ConnectionState::UnsupportedAccount
         );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);
