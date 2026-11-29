@@ -532,8 +532,9 @@ impl SidebarView {
         if tab == SidebarTab::Calendar && !self.state.read(cx).calendar_available() {
             return;
         }
-        if tab == SidebarTab::Channels
-            && !self.state.read(cx).mode.capabilities().teams_and_channels
+        let caps = self.state.read(cx).mode.capabilities();
+        if (tab == SidebarTab::Channels && !caps.teams_and_channels)
+            || (tab == SidebarTab::Calls && !caps.calls())
         {
             return;
         }

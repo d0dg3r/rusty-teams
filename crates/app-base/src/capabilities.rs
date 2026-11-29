@@ -56,6 +56,14 @@ impl Capabilities {
     pub fn personal() -> Self {
         Self::for_context(TeamsContext::Personal)
     }
+
+    pub fn calendar(self) -> bool {
+        self.context == TeamsContext::Work || self.personal_calendar_graph
+    }
+
+    pub fn calls(self) -> bool {
+        self.context == TeamsContext::Work || self.personal_calling
+    }
 }
 
 #[cfg(test)]
@@ -68,7 +76,8 @@ mod tests {
         assert!(!caps.teams_and_channels);
         assert!(!caps.guest_orgs);
         assert!(!caps.mcp_agents);
-        assert!(!caps.personal_calling);
+        assert!(!caps.calendar());
+        assert!(!caps.calls());
     }
 
     #[test]
@@ -76,5 +85,7 @@ mod tests {
         let caps = Capabilities::work();
         assert!(caps.teams_and_channels);
         assert!(caps.mcp_agents);
+        assert!(caps.calendar());
+        assert!(caps.calls());
     }
 }
