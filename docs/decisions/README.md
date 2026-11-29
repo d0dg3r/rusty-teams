@@ -42,5 +42,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0024](0024-release-notice-instead-of-self-update.md) | A new release is a notice, not a new binary |
 | [0025](0025-calendar-slot-selection-for-new-meetings.md) | Picking empty calendar slots for a new meeting |
 | [0026](0026-google-oauth-client-in-settings.md) | A saved Google OAuth client in Settings overrides the built-in client |
+| [0027](0027-personal-teams-path.md) | Separate personal Teams Free path; refuse MSA on the work path until ready |
 
-`0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0024` was rejected: self-update stays where the install owns the binary. `0025` is Upstream's calendar-slot decision (Upstream numbered it `0023`; that number was already used on the fork). `0026` is Upstream's Google OAuth settings decision (Upstream numbered it `0024`).
+`0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0024` was rejected: self-update stays where the install owns the binary. `0025` is Upstream's calendar-slot decision (Upstream numbered it `0023`; that number was already used on the fork). `0026` is Upstream's Google OAuth settings decision (Upstream numbered it `0024`). `0027` is the personal Teams Free path (Upstream may number it `0025`).

@@ -189,6 +189,10 @@ Teams on the web links (opened in a window, not requested by us): `crates/app-st
 
 Roadmap mentions Teams «push event 128» for meeting start reminders. No host/path is listed here because the event is **not proven** in captures or in the fork realtime parser (`EventKind` has no calendar-reminder kind). Reminder SoT remains Graph `reminderView` (see Graph section above). Research note: `docs/research/meeting-reminder-push.md`.
 
+## Personal Teams Free (not listed yet)
+
+No `teams.live.com` / `msgapi.teams.live.com` rows are committed here yet. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0027 require a sanitised live capture of the consumer web client before hosts, auth headers and paths are added. Until then the work path refuses personal accounts (`AADSTS9002332` → `UnsupportedAccount`).
+
 ## Open follow-ups
 
 - Graph calls above live in `chatsvc` and `calling`, not in the `graph` crate.
