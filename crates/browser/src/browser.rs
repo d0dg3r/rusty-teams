@@ -132,6 +132,17 @@ impl Browser {
         Ok(Browser::new(Config::detect()?))
     }
 
+    /// Managed browser with an account-/context-specific profile directory (ADR 0027).
+    pub fn detect_with_profile_names(
+        chrome_profile: &str,
+        firefox_profile: &str,
+    ) -> Result<Browser, BrowserError> {
+        Ok(Browser::new(Config::detect_with_profile_names(
+            chrome_profile,
+            firefox_profile,
+        )?))
+    }
+
     pub fn new(config: Config) -> Browser {
         let launcher = Arc::new(SystemLauncher::new(config.clone()));
         Browser::with_launcher(config, launcher, Timeouts::default())

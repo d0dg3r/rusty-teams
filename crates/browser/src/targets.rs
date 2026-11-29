@@ -29,33 +29,40 @@ pub(crate) fn has_mcas_app_tab(tabs: &[Tab]) -> bool {
 #[serde(rename_all = "lowercase")]
 pub enum App {
     Teams,
+    Personal,
 }
 
+/// Apps the managed browser launches for a work session.
 pub const APPS: [App; 1] = [App::Teams];
+/// Every known Teams surface, including personal, for tab classification.
+const KNOWN_APPS: [App; 2] = [App::Teams, App::Personal];
 
 impl App {
     /// With `mcas` through the MCAS proxy, else on the app's own host.
     pub fn start_url(self, mcas: bool) -> &'static str {
         match self {
             App::Teams => session::App::Teams.start_url(mcas),
+            App::Personal => session::App::Personal.start_url(mcas),
         }
     }
 
     fn park_path(self) -> &'static str {
         match self {
-            App::Teams => "/robots.txt",
+            App::Teams | App::Personal => "/robots.txt",
         }
     }
 
     fn hosts(self) -> &'static [&'static str] {
         match self {
             App::Teams => &["teams.cloud.microsoft", "teams.microsoft.com"],
+            App::Personal => &["teams.live.com"],
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             App::Teams => "teams",
+            App::Personal => "teams-personal",
         }
     }
 }
@@ -142,10 +149,11 @@ pub(crate) fn tab_from_url(id: String, url: &str) -> Tab {
         .ok()
         .and_then(|parsed| parsed.host_str().map(str::to_owned));
     let secure = https_host(url);
-    let app = secure
-        .as_deref()
-        .map(unproxied_host)
-        .and_then(|host| APPS.into_iter().find(|app| app.hosts().contains(&host)));
+    let app = secure.as_deref().map(unproxied_host).and_then(|host| {
+        KNOWN_APPS
+            .into_iter()
+            .find(|app| app.hosts().contains(&host))
+    });
     let login = secure
         .as_deref()
         .is_some_and(|host| LOGIN_HOSTS.contains(&host));
@@ -262,6 +270,16 @@ mod tests {
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs.iter().all(|tab| !tab.login && tab.app.is_none()));
         assert_eq!(tabs[2].host, None);
+    }
+
+    #[test]
+    fn teams_live_host_is_personal() {
+        let tab = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        assert_eq!(tab.app, Some(App::Personal));
+        assert!(!tab.parked);
+        let parked = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        assert_eq!(parked.app, Some(App::Personal));
+        assert!(parked.parked);
     }
 
     #[test]

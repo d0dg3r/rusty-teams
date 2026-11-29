@@ -227,8 +227,24 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
+/// Work-profile browser (default Chromium/Firefox names).
+#[allow(dead_code)]
 pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
-    let browser = match browser::Browser::detect() {
+    start_with_profiles(
+        endpoint,
+        browser::PROFILE_NAME,
+        browser::FIREFOX_PROFILE_NAME,
+    )
+}
+
+/// Same as [`start`], with account-/context-specific Chromium and Firefox profile names.
+pub fn start_with_profiles(
+    endpoint: &str,
+    chrome_profile: &str,
+    firefox_profile: &str,
+) -> Arc<dyn session::Transport> {
+    let browser = match browser::Browser::detect_with_profile_names(chrome_profile, firefox_profile)
+    {
         Ok(browser) => browser,
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
