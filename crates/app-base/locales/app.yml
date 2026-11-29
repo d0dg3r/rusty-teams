@@ -1820,6 +1820,9 @@ auth:
     cannot_reach:
       en: Cannot reach Teams, trying again
       de: Teams nicht erreichbar, erneuter Versuch
+    personal_account_unsupported:
+      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account.
+      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an.
   banner:
     connecting:
       en: Connecting...
@@ -1833,6 +1836,9 @@ auth:
     sign_in:
       en: Sign-in required. Sign in to Teams in the browser window that opened.
       de: Anmeldung nötig. Melde dich in dem geöffneten Browserfenster bei Teams an.
+    personal_account_unsupported:
+      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account.
+      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an.
     live_unavailable:
       en: Live updates unavailable
       de: Live-Updates nicht verfügbar
