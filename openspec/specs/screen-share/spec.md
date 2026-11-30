@@ -255,3 +255,55 @@ When the shared window or screen disappears during an active macOS share, the ap
 - **THEN** the share ends
 - **AND** the user sees a notice that the source is gone
 - **AND** the call stays connected
+
+### Requirement: Desktop stop of an active Wayland share is quiet
+
+When a Wayland portal share has already delivered at least one frame, a permanent capture error MUST end local sharing without an error notice, and the call MUST stay connected. A permanent capture error before the first frame MUST still show a notice.
+
+#### Scenario: Indicator stop after frames
+
+- **WHEN** the user stops sharing from the desktop indicator after frames have been delivered under Wayland
+- **THEN** local sharing ends
+- **AND** the call stays connected
+- **AND** no error notice appears
+
+#### Scenario: Closed window after frames
+
+- **WHEN** the shared window closes under Wayland after frames have been delivered
+- **THEN** local sharing ends
+- **AND** the call stays connected
+- **AND** no error notice appears
+
+#### Scenario: Permanent error before the first frame
+
+- **WHEN** a permanent capture error arrives after the user confirmed a Wayland source and before any frame
+- **THEN** the user sees a notice that the system stopped the capture
+- **AND** the call stays connected
+
+### Requirement: A macOS permanent capture error stays a notice
+
+A permanent capture error during an active macOS share after frames MUST show a notice. macOS, Windows, and plain X11 MUST keep their current failure notices.
+
+#### Scenario: macOS permanent error stays visible
+
+- **WHEN** a permanent capture error arrives during an active macOS share after frames
+- **THEN** the user sees a notice that the system stopped the capture
+
+### Requirement: A share records empty frames and why sending stopped
+
+While a desktop capture is delivering frames, the app MUST record the frame size and whether the buffer is blank. A blank buffer is one whose sampled bytes are almost all zero. The app MUST record this for the first frame and again whenever a later frame changes between blank and not blank. When that capture ends and the app stops sending the share, it MUST record the reason, using a quiet marker when the portal ended the share without a notice.
+
+#### Scenario: First frame is blank
+
+- **WHEN** the first captured frame of a share is blank
+- **THEN** the call log records that frame’s size and that it is blank
+
+#### Scenario: A later frame has content
+
+- **WHEN** a share has recorded a blank frame and a later frame is not blank
+- **THEN** the call log records the new frame’s size and that it is not blank
+
+#### Scenario: The portal ends the share quietly
+
+- **WHEN** the desktop capture ends without a notice and the app stops sending the share
+- **THEN** the call timeline records that the share stopped quietly
