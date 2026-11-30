@@ -482,6 +482,13 @@ async fn realtime_loop(
             }
             Err(error) => {
                 crate::diagnostics::record(format!("live: start failed: {error}"));
+                if session::is_consumer_token_refused(&error.to_string()) {
+                    let _ = events.send(BackendEvent::Connection(
+                        ConnectionState::UnsupportedAccount,
+                    ));
+                    // The work path cannot recover while this account stays signed in.
+                    std::future::pending::<()>().await;
+                }
                 let _ = events.send(BackendEvent::Live(LiveState::Failed));
                 let _ = link.send(LinkSignal::Disconnected);
             }

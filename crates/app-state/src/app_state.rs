@@ -1192,6 +1192,12 @@ impl AppState {
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::Connection(connection) => {
+                // A later "sign in again" from another scope must not hide the personal-account stop.
+                if matches!(self.connection, crate::backend::ConnectionState::UnsupportedAccount)
+                    && matches!(connection, crate::backend::ConnectionState::LoginRequired)
+                {
+                    return;
+                }
                 if connection == self.connection {
                     return;
                 }

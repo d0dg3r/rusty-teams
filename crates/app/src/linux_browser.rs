@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -57,6 +57,8 @@ fn sign_in_after_browser_ready(visible_login: bool) -> BrowserSignInState {
     }
 }
 
+static CONSUMER_REFUSED: AtomicBool = AtomicBool::new(false);
+
 pub fn note_backend_event(event: &BackendEvent) {
     if let BackendEvent::LiveRetry(retry) = event
         && let Ok(mut slot) = live_retry_slot().lock()
@@ -68,7 +70,18 @@ pub fn note_backend_event(event: &BackendEvent) {
             LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
             publish_sign_in(BrowserSignInState::Idle);
         }
+        BackendEvent::Connection(crate::backend::ConnectionState::UnsupportedAccount) => {
+            CONSUMER_REFUSED.store(true, Ordering::SeqCst);
+            if let Some(browser) = LINUX_BROWSER.get().cloned() {
+                app_base::runtime::handle().spawn(async move {
+                    let _ = browser.headless().await;
+                });
+            }
+        }
         BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired) => {
+            if CONSUMER_REFUSED.load(Ordering::SeqCst) {
+                return;
+            }
             request_login_window(false);
         }
         _ => {}
@@ -273,6 +286,9 @@ pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
         while let Some(event) = watchdog.events.recv().await {
             match event {
                 browser::BrowserEvent::LoginRequired => {
+                    if CONSUMER_REFUSED.load(Ordering::SeqCst) {
+                        continue;
+                    }
                     if supervisor_browser.is_visible_managed() {
                         publish_sign_in(BrowserSignInState::AwaitingSignIn);
                         continue;

@@ -272,6 +272,15 @@ impl Session {
                 "the Teams web app is not granted {scope}"
             )));
         }
+        // A consumer account refusal is permanent. Reloading the tab would spin the sign-in page.
+        if let Some(reason) = &search.refresh_error
+            && crate::is_consumer_token_refused(reason)
+        {
+            return Err(Error::NoFreshToken {
+                scope: scope.to_string(),
+                detail: format!(" (token refresh failed in {reason})"),
+            });
+        }
         self.reload_all().await;
         let deadline = Instant::now() + self.config.token_wait;
         while Instant::now() < deadline {
