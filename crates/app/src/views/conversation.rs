@@ -89,7 +89,10 @@ use crate::emoticons;
 use crate::i18n::tr;
 use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of};
 use crate::notice::short_error;
-use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record, outgoing_of};
+use crate::outbox::{
+    Delivered, deliver, deliver_personal, new_outbox_id, outbox_record, outgoing_of,
+    refresh_personal_conversation,
+};
 use crate::pending_rows::pending_row;
 use crate::people::{local_names, resolve_names};
 use crate::reaction_model::UNKNOWN_REACTOR;
@@ -2776,7 +2779,12 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let state = self.app.read(cx);
-        let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
+        let (mode, engine, store, personal_ready) = (
+            state.mode,
+            state.engine.clone(),
+            state.store.clone(),
+            state.personal_session.is_some(),
+        );
         let Some(current) = self.current.as_ref() else {
             return;
         };
@@ -2790,7 +2798,7 @@ impl ConversationView {
             );
             return;
         }
-        let Some(engine) = engine else {
+        if engine.is_none() && !personal_ready {
             self.discard_outbox_row(&id, cx);
             self.restore_unsent(
                 "Not connected yet: nothing was sent",
@@ -2800,7 +2808,7 @@ impl ConversationView {
                 cx,
             );
             return;
-        };
+        }
         let conversation_id = current.selection.conversation_id().to_owned();
         let (target, thread_root_id) = self.outbox_route(reply_root);
         let created_at = Utc::now();
@@ -2832,6 +2840,60 @@ impl ConversationView {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
+
+        // Personal path (ADR 0027): no Graph Engine — immediate personal write + finish_send.
+        let Some(engine) = engine else {
+            let session = self
+                .app
+                .read(cx)
+                .personal_session
+                .clone()
+                .expect("personal_ready checked above");
+            let store = store.clone();
+            let outgoing_for_send = outgoing.clone();
+            let refresh_session = session.clone();
+            let refresh_store = store.clone();
+            let refresh_conversation = conversation_id.clone();
+            let receiver = runtime::spawn(async move {
+                deliver_personal(
+                    &session,
+                    &store,
+                    &conversation_id,
+                    target,
+                    &outgoing_for_send,
+                )
+                .await
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = receiver.await;
+                let accepted = matches!(result, Ok(Ok(_)));
+                this.update(cx, |this, cx| this.finish_send(&id, result, cx))
+                    .ok();
+                if !accepted {
+                    return;
+                }
+                // Peer replies: refresh after Sending is cleared.
+                let session = refresh_session;
+                let store = refresh_store;
+                let conversation_id = refresh_conversation.clone();
+                let refreshed = runtime::spawn(async move {
+                    refresh_personal_conversation(&session, &store, &conversation_id).await
+                })
+                .await
+                .unwrap_or(false);
+                if refreshed {
+                    this.update(cx, |this, cx| {
+                        this.app.update(cx, |_, cx| {
+                            cx.emit(AppEvent::Messages(refresh_conversation));
+                        });
+                        this.rebuild(false, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+            return;
+        };
 
         let receiver = runtime::spawn(async move {
             deliver(

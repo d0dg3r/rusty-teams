@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use app_base::account_context::TeamsContext;
 use calling::EngineEvent;
 use chatsvc::{
     Calendar, CalendarEvent, EventKind, MessageEvent, Pins, Realtime, RealtimeConfig,
@@ -21,8 +22,6 @@ pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
-// Long enough not to wake the parked tab often, short enough to pick up a switch to a work account.
-const UNSUPPORTED_ACCOUNT_RETRY: Duration = Duration::from_secs(60);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const PINS_INTERVAL: Duration = Duration::from_secs(90);
@@ -79,6 +78,10 @@ pub enum BackendEvent {
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
     OrgMessage(crate::org_watch::OrgMessage),
+    /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
+    SwitchToPersonal,
+    /// The personal Teams Free session, once connected, so the outbox can send through it.
+    PersonalSession(Session),
 }
 
 impl BackendEvent {
@@ -104,11 +107,13 @@ impl BackendEvent {
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
+            BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
+            BackendEvent::PersonalSession(_) => "PersonalSession".into(),
         }
     }
 }
 
-type EventSender = mpsc::UnboundedSender<BackendEvent>;
+pub(crate) type EventSender = mpsc::UnboundedSender<BackendEvent>;
 
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
@@ -166,6 +171,24 @@ pub fn start(
     activity: watch::Receiver<bool>,
     guest_tenant: Option<String>,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
+    start_with_context(
+        store,
+        transport,
+        ringable,
+        activity,
+        guest_tenant,
+        TeamsContext::Work,
+    )
+}
+
+pub fn start_with_context(
+    store: Arc<Store>,
+    transport: Arc<dyn Transport>,
+    ringable: bool,
+    activity: watch::Receiver<bool>,
+    guest_tenant: Option<String>,
+    context: TeamsContext,
+) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     crate::runtime::handle().spawn(supervise(
         store,
@@ -173,6 +196,7 @@ pub fn start(
         ringable,
         activity,
         guest_tenant,
+        context,
         sender,
     ));
     receiver
@@ -184,14 +208,27 @@ async fn supervise(
     ringable: bool,
     activity: watch::Receiver<bool>,
     guest_tenant: Option<String>,
+    context: TeamsContext,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
+    if matches!(context, TeamsContext::Personal) {
+        crate::personal_sync::supervise_personal(store, transport, events).await;
+        return;
+    }
     let home = loop {
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
-                let _ = events.send(BackendEvent::Connection(classify_session_error(&error)));
+                let state = classify_session_error(&error);
+                let switch = matches!(state, ConnectionState::UnsupportedAccount);
+                let _ = events.send(BackendEvent::Connection(state));
+                if switch {
+                    // Persist personal context so the next process starts teams.live.com.
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    std::future::pending::<()>().await;
+                }
                 tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
@@ -375,12 +412,13 @@ async fn refresh_loop(
             }
             Err(error) => {
                 let state = classify_core_error(&error);
-                let retry = match state {
-                    ConnectionState::UnsupportedAccount => UNSUPPORTED_ACCOUNT_RETRY,
-                    _ => CONNECT_RETRY,
-                };
-                let _ = events.send(BackendEvent::Connection(state));
-                tokio::time::sleep(retry).await;
+                let _ = events.send(BackendEvent::Connection(state.clone()));
+                if matches!(state, ConnectionState::UnsupportedAccount) {
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
     }

@@ -8,6 +8,7 @@ pub enum PersonalOperation {
     ListConversations,
     ReadMessages,
     SendMessage,
+    SearchPeople,
     EditMessage,
     DeleteMessage,
     React,
@@ -28,6 +29,7 @@ impl PersonalOperation {
             Self::ListConversations => "list_conversations",
             Self::ReadMessages => "read_messages",
             Self::SendMessage => "send_message",
+            Self::SearchPeople => "search_people",
             Self::EditMessage => "edit_message",
             Self::DeleteMessage => "delete_message",
             Self::React => "react",
@@ -47,7 +49,7 @@ impl PersonalOperation {
     pub fn is_researched(self) -> bool {
         matches!(
             self,
-            Self::ListConversations | Self::ReadMessages | Self::SendMessage
+            Self::ListConversations | Self::ReadMessages | Self::SendMessage | Self::SearchPeople
         )
     }
 }
@@ -83,7 +85,7 @@ impl PersonalProtocol {
         Self
     }
 
-    /// Page-fetch only (ADR 0025). Native HTTP must not call this path.
+    /// Page-fetch only (ADR 0027). Native HTTP must not call this path.
     pub fn requires_page_fetch(&self) -> bool {
         true
     }
@@ -109,6 +111,7 @@ mod tests {
             PersonalOperation::ListConversations,
             PersonalOperation::ReadMessages,
             PersonalOperation::SendMessage,
+            PersonalOperation::SearchPeople,
         ] {
             assert!(protocol.ensure_researched(operation).is_ok());
         }

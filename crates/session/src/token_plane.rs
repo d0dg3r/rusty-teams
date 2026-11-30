@@ -1,4 +1,4 @@
-//! Token audiences and transport rules per Teams context (ADR 0025).
+//! Token audiences and transport rules per Teams context (ADR 0027).
 
 use crate::scope::{IC3, PRESENCE, SPACES, Scope};
 

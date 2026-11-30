@@ -12,6 +12,7 @@ use super::calendar_view::CalendarView;
 use super::call_pop_out::zoom_listener;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
+use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::render_connection_banner;
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
@@ -211,6 +212,8 @@ pub struct AppShell {
     open_target: Option<OpenTarget>,
     update: UpdateStatus,
     splash: Splash,
+    /// Cold-start email prompt (ADR 0027); `Some` only while [`Mode::needs_email_prompt`] holds.
+    email_prompt: Option<Entity<ColdStartEmailPrompt>>,
     toasts: NoticeToasts,
     user_input: Arc<UserInput>,
     _subscription: Subscription,
@@ -462,6 +465,13 @@ impl AppShell {
         window.on_window_should_close(cx, move |_, cx| {
             !closing.update(cx, |notifications, cx| notifications.intercept_close(cx))
         });
+        // Cold start (ADR 0027, Linux/macOS): no account context and no migrated Work Chrome
+        // profile yet, so ask for an email before any browser/backend starts.
+        let email_prompt = state
+            .read(cx)
+            .mode
+            .needs_email_prompt
+            .then(|| cx.new(|cx| ColdStartEmailPrompt::new(state.clone(), window, cx)));
         let mut shell = AppShell {
             state,
             rail,
@@ -489,6 +499,7 @@ impl AppShell {
             open_target,
             update: UpdateStatus::UpToDate,
             splash: Splash::default(),
+            email_prompt,
             toasts: NoticeToasts::default(),
             user_input,
             _subscription: subscription,
@@ -990,6 +1001,11 @@ impl AppShell {
 
 impl AppShell {
     fn render_splash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.read(cx).mode.needs_email_prompt {
+            // The cold-start email prompt (ADR 0027) owns the screen instead; there is no
+            // backend/browser running yet for the splash's connection/browser-sign-in facts.
+            return None;
+        }
         let phase = if self.splash.is_up() {
             let opening = self.conversation.read(cx).opening_title();
             let state = self.state.read(cx);
@@ -1407,6 +1423,7 @@ impl Render for AppShell {
                     )),
             )
             .children(splash)
+            .children(self.email_prompt.clone())
             .children(self.image_viewer.clone())
             .children(self.switcher.clone())
             .children(render_task_dialog(self.state.read(cx), cx))

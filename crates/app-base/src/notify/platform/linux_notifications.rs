@@ -409,7 +409,10 @@ async fn notify(
     let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
     hints.insert("urgency", Value::U8(note.urgency));
     hints.insert("category", Value::Str(note.category.as_str().into()));
-    hints.insert("desktop-entry", Value::Str(linux_desktop::desktop_entry_id().into()));
+    hints.insert(
+        "desktop-entry",
+        Value::Str(linux_desktop::desktop_entry_id().into()),
+    );
     hints.insert("suppress-sound", Value::Bool(true));
 
     if let Some(image) = &note.image {

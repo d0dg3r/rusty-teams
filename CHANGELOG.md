@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.6.1-joe.14] - 2026-11-30
+
+Personal Teams Free path on the fork line (OpenSpec `personal-teams-path`, ADR 0027).
+
+### Added
+
+- One everyday start (`teams`): cold start asks for an email when no account
+  context exists, classifies Work vs Personal via Microsoft user realm, and
+  opens the matching managed browser profile so sign-in happens once.
+- Personal Teams Free chats on `teams.live.com`: sync list and messages into
+  the store, refresh the sidebar live, and send through the researched
+  consumer chatsvc write (page-fetch with cookies; no consumer tokens in Rust).
+- Switch account from the status menu: clears the stored context, stops the
+  managed browser, and returns to the email prompt.
+
+### Fixed
+
+- After personal sign-in the managed browser returns to the background when
+  the personal tab is ready (not only when a work Teams MSAL token appears).
+- Context relaunch stops the managed browser before the new process starts,
+  so the debug port is not adopted from the previous profile.
+- An existing Work browser profile without a context file is adopted as Work
+  without showing the email prompt again.
+- Jump (Ctrl-K) resolves personal emails into People when no Work Graph
+  engine is present.
+- Personal send clears the Sending spinner as soon as the post is accepted;
+  refreshing the open chat runs afterward.
+- Personal New-chat / Jump people search sets `Content-Type: application/json`
+  on middle-tier posts (without it `searchUsers` answered 415).
+
 ## [0.6.1-joe.11] - 2026-11-28
 
 What changed since `v0.6.1-joe.8`, including the Upstream sync to `08cf519`.

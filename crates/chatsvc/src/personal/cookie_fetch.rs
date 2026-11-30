@@ -1,10 +1,11 @@
 //! Page-fetch transport for personal chatsvc/CSA on `teams.live.com`.
 //!
-//! Uses the Personal tab with `credentials: "include"`. No SkypeToken or consumer
-//! bearer is held in Rust. `acquire()` still needs a Graph bootstrap scope so the
-//! shared fetch script can run; that bearer is not sent on chatsvc/CSA requests.
+//! Runs inside the Personal tab via [`session::Session::run_page_script`] (no Graph acquire
+//! gate). The page script calls consumer authz with an in-page MSAL bearer, then attaches
+//! `X-Skypetoken` for chatsvc/CSA. SkypeToken and bearers stay in the page; Rust only sees
+//! status and JSON bodies (ADR 0027).
 
-use session::{ApiResponse, App, Request, Scope, Session};
+use session::{ApiResponse, App, Request, Session};
 
 use crate::error::{Error, Result};
 use crate::messages::MessageTransport;
@@ -12,21 +13,14 @@ use crate::pins::transport::{skype_fetch_answer, skype_fetch_args};
 
 const PERSONAL_COOKIE_FETCH: &str = include_str!("../../assets/personal_cookie_fetch.js");
 
-/// Graph scope used only to pass the page-script token gate (ADR 0025 page-fetch).
-pub fn bootstrap_scope() -> Scope {
-    session::TokenPlane::graph_user_scope()
-}
-
 pub struct PersonalCookieTransport {
     session: Session,
-    scope: Scope,
 }
 
 impl PersonalCookieTransport {
     pub fn new(session: &Session) -> Self {
         PersonalCookieTransport {
             session: session.clone(),
-            scope: bootstrap_scope(),
         }
     }
 }
@@ -47,12 +41,10 @@ impl MessageTransport for PersonalCookieTransport {
         }
         let answer = self
             .session
-            .run_with_token(
+            .run_page_script(
                 App::Personal,
-                &self.scope,
                 PERSONAL_COOKIE_FETCH,
                 &skype_fetch_args(&request),
-                false,
             )
             .await
             .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
@@ -65,15 +57,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn bootstrap_scope_is_graph() {
-        assert!(
-            bootstrap_scope()
-                .to_string()
-                .contains("graph.microsoft.com")
-        );
-    }
 
     #[test]
     fn skype_fetch_args_shape_is_reused() {

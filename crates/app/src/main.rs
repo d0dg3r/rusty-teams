@@ -35,7 +35,6 @@ use gpui_kit::*;
 use store::Store;
 
 use crate::app_state::{AppState, Mode};
-pub use app_base::updater;
 use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
@@ -59,8 +58,10 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
-    /// Demo fixtures without work-only Teams/channel chrome (ADR 0025).
+    /// Demo fixtures without work-only Teams/channel chrome (ADR 0027).
     demo_personal: bool,
+    /// Live personal Teams Free path (`teams.live.com`).
+    personal: bool,
     read_only: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
@@ -84,6 +85,7 @@ fn parse_arguments() -> Arguments {
                 arguments.demo = true;
                 arguments.demo_personal = true;
             }
+            "--personal" => arguments.personal = true,
             "--read-only" => arguments.read_only = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
@@ -141,13 +143,18 @@ fn data_path(name: &str) -> PathBuf {
 fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
+    account: &app_base::account_context::AccountContext,
     #[cfg(windows)] sign_in_title: String,
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
     if endpoint.is_none() {
+        let webview_folder = match account.context {
+            app_base::account_context::TeamsContext::Work => WEBVIEW_FOLDER,
+            app_base::account_context::TeamsContext::Personal => "WebView2-personal",
+        };
         let user_data_folder = match database.and_then(std::path::Path::parent) {
-            Some(directory) => directory.join(WEBVIEW_FOLDER),
-            None => data_path(WEBVIEW_FOLDER),
+            Some(directory) => directory.join(webview_folder),
+            None => data_path(webview_folder),
         };
         inline_video::configure(user_data_folder.clone());
         let transport = webview::start(webview::HostConfig {
@@ -162,7 +169,18 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start(session::DEFAULT_ENDPOINT);
+        return match account.context {
+            app_base::account_context::TeamsContext::Personal => linux_browser::start_personal(
+                session::DEFAULT_ENDPOINT,
+                account.chrome_profile_name(),
+                account.firefox_profile_name(),
+            ),
+            app_base::account_context::TeamsContext::Work => linux_browser::start_with_profiles(
+                session::DEFAULT_ENDPOINT,
+                account.chrome_profile_name(),
+                account.firefox_profile_name(),
+            ),
+        };
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -235,23 +253,55 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    // The live personal path has no researched protocol yet (#169), so only the demo runs it.
-    let context = if arguments.demo_personal {
-        app_base::account_context::TeamsContext::Personal
+    // Cold start (ADR 0027, Linux/macOS only): if there is neither a persisted account context
+    // nor an already-migrated Work Chrome profile, ask for an email before opening any
+    // browser/backend. Windows keeps the old Work-default fallback for now.
+    let mut needs_email_prompt = false;
+    let account = if arguments.demo {
+        app_base::account_context::AccountContext {
+            context: if arguments.demo_personal {
+                app_base::account_context::TeamsContext::Personal
+            } else {
+                app_base::account_context::TeamsContext::Work
+            },
+            account_key: String::new(),
+        }
+    } else if arguments.personal {
+        app_base::account_context::adopt_personal("")
     } else {
-        app_base::account_context::TeamsContext::Work
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            match app_base::account_context::load_or_detect_existing() {
+                Some(account) => account,
+                None => {
+                    needs_email_prompt = true;
+                    app_base::account_context::AccountContext::default()
+                }
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            app_base::account_context::AccountContext::path()
+                .map(|path| app_base::account_context::AccountContext::load(&path))
+                .unwrap_or_default()
+        }
     };
     let mode = Mode {
         demo: arguments.demo,
         read_only: arguments.read_only,
         demo_sync: arguments.demo_sync,
-        context,
+        context: account.context,
+        needs_email_prompt,
     };
     #[cfg(windows)]
     if arguments.demo {
         inline_video::configure(std::env::temp_dir().join(DEMO_WEBVIEW_FOLDER));
     }
-    let orgs = if arguments.demo {
+    let orgs = if arguments.demo
+        || matches!(
+            account.context,
+            app_base::account_context::TeamsContext::Personal
+        ) {
         app_base::orgs::Orgs::default()
     } else {
         app_base::orgs::Orgs::path()
@@ -267,10 +317,13 @@ fn main() {
         }
         store
     } else {
-        let path = arguments
-            .database
-            .clone()
-            .unwrap_or_else(|| data_path(&orgs.database_file()));
+        let path = arguments.database.clone().unwrap_or_else(|| {
+            let file = match account.context {
+                app_base::account_context::TeamsContext::Personal => account.database_file_name(),
+                app_base::account_context::TeamsContext::Work => orgs.database_file(),
+            };
+            data_path(&file)
+        });
         open_store(&path)
     };
     let store = Arc::new(store);
@@ -295,26 +348,39 @@ fn main() {
         app_base::ui_locale::tr("auth.sign_in")
     );
     let user_input = user_activity::UserInput::new();
-    let receiver = (!arguments.demo).then(|| {
+    // No browser/backend while the cold-start email prompt is up: nothing is known yet about
+    // which path (work/personal) to even try (ADR 0027).
+    let receiver = (!arguments.demo && !needs_email_prompt).then(|| {
         let (ui_events, ui_receiver) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        linux_browser::attach_ui_events(ui_events.clone());
+        {
+            linux_browser::attach_ui_events(ui_events.clone());
+            // Lets app-state's relaunch (switch to personal, switch account) stop Chrome/Firefox
+            // first, without app-state depending on this platform-only module (ADR 0027).
+            state::browser_control::set_stop_hook(linux_browser::stop);
+        }
         #[cfg(windows)]
         let transport = transport(
             arguments.endpoint.as_deref(),
             arguments.database.as_deref(),
+            &account,
             sign_in_title.clone(),
         );
         #[cfg(not(windows))]
-        let transport = transport(arguments.endpoint.as_deref(), arguments.database.as_deref());
+        let transport = transport(
+            arguments.endpoint.as_deref(),
+            arguments.database.as_deref(),
+            &account,
+        );
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
-        let mut backend_events = backend::start(
+        let mut backend_events = backend::start_with_context(
             store.clone(),
             transport,
-            !arguments.read_only,
+            !arguments.read_only && mode.capabilities().work_presence,
             activity,
             guest_tenant,
+            account.context,
         );
         app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {

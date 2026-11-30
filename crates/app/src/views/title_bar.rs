@@ -259,8 +259,8 @@ mod tests {
 
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::{
-        Context, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement, Render,
-        Styled, TestAppContext, Window, canvas, div, px, size,
+        Context, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement,
+        Render, Styled, TestAppContext, Window, canvas, div, px, size,
     };
 
     use super::{AppIcon, SEARCH_MIN_WIDTH, SEARCH_WIDTH, render_title_bar, search_span};

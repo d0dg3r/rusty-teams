@@ -153,6 +153,18 @@ fn login_launch_decision(
     }
 }
 
+/// True when the status has a non-parked tab for either Teams or Personal (ADR 0027): one
+/// managed browser serves exactly one of the two, so the hide-after-login tracker works the
+/// same for both without caring which.
+fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
+    tabs.iter().any(|tab| {
+        matches!(
+            tab.app,
+            Some(browser::App::Teams) | Some(browser::App::Personal)
+        ) && !tab.parked
+    })
+}
+
 fn trigger_live_retry() {
     if let Ok(slot) = live_retry_slot().lock()
         && let Some(retry) = slot.as_ref()
@@ -181,10 +193,7 @@ impl HideAfterLogin {
             return false;
         }
         let teams_loaded = status.login_state == browser::LoginState::NotRequired
-            && status
-                .tabs
-                .iter()
-                .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked);
+            && has_signed_in_app_tab(&status.tabs);
         if !teams_loaded || !session_ready {
             self.stable = 0;
             return false;
@@ -217,10 +226,7 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
                 if status.running
                     && status.mode == browser::Mode::Visible
                     && status.login_state == browser::LoginState::NotRequired
-                    && status
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked) =>
+                    && has_signed_in_app_tab(&status.tabs) =>
             {
                 browser.teams_sign_in_ready().await
             }
@@ -241,7 +247,42 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
 }
 
 pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
-    let browser = match browser::Browser::detect() {
+    start_with_profiles(
+        endpoint,
+        browser::PROFILE_NAME,
+        browser::FIREFOX_PROFILE_NAME,
+    )
+}
+
+/// Work-profile browser with account-/context-specific Chromium and Firefox names.
+pub fn start_with_profiles(
+    endpoint: &str,
+    chrome_profile: &str,
+    firefox_profile: &str,
+) -> Arc<dyn session::Transport> {
+    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, false)
+}
+
+/// Personal Teams Free: profile isolation plus `teams.live.com` start URLs.
+pub fn start_personal(
+    endpoint: &str,
+    chrome_profile: &str,
+    firefox_profile: &str,
+) -> Arc<dyn session::Transport> {
+    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, true)
+}
+
+fn start_with_profiles_and_surface(
+    endpoint: &str,
+    chrome_profile: &str,
+    firefox_profile: &str,
+    personal: bool,
+) -> Arc<dyn session::Transport> {
+    let browser = match if personal {
+        browser::Browser::detect_personal(chrome_profile, firefox_profile)
+    } else {
+        browser::Browser::detect_with_profile_names(chrome_profile, firefox_profile)
+    } {
         Ok(browser) => browser,
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
@@ -320,9 +361,10 @@ pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
         }
     });
     let park = ParkClock::new();
-    // Parking checks the MSAL cache over CDP, so it runs with a Chromium browser only.
-    // macOS keeps the clock but never parks: nobody has run it there yet.
-    if cfg!(target_os = "linux") && browser.bidi().is_none() {
+    // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
+    // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
+    // cache to check (ADR 0027), so it never parks either.
+    if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
         linux_park::spawn(park.clone(), browser.clone(), endpoint);
     }
     Arc::new(LinuxTransport::new(
@@ -475,6 +517,27 @@ mod tests {
             tabs,
             login_state,
         }
+    }
+
+    #[test]
+    fn has_signed_in_app_tab_accepts_teams_or_personal_but_not_parked_or_login_tabs() {
+        assert!(has_signed_in_app_tab(&[tab(
+            Some(browser::App::Teams),
+            false,
+            false
+        )]));
+        assert!(has_signed_in_app_tab(&[tab(
+            Some(browser::App::Personal),
+            false,
+            false
+        )]));
+        assert!(!has_signed_in_app_tab(&[tab(
+            Some(browser::App::Teams),
+            false,
+            true
+        )]));
+        assert!(!has_signed_in_app_tab(&[tab(None, true, false)]));
+        assert!(!has_signed_in_app_tab(&[]));
     }
 
     #[test]

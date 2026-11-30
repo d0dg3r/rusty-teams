@@ -1,9 +1,12 @@
-//! Active Teams context for one signed-in Microsoft account (ADR 0025).
+//! Active Teams context for one signed-in Microsoft account (ADR 0027).
 //!
 //! Guest org switching remains a work-context detail via [`crate::orgs`].
 
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 
+pub const CONTEXT_FILE: &str = "account-context.json";
 const WORK_CHROME_PROFILE: &str = "rusty-teams-chrome";
 const WORK_FIREFOX_PROFILE: &str = "rusty-teams-firefox";
 const PERSONAL_CHROME_PROFILE: &str = "rusty-teams-chrome-personal";
@@ -59,6 +62,128 @@ impl TeamsContext {
     }
 }
 
+/// Persisted choice for the next cold start. Multi-account is out of scope; only one slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct AccountContext {
+    pub context: TeamsContext,
+    /// Opaque home-account key from MSAL when known; empty until first successful sign-in.
+    #[serde(default)]
+    pub account_key: String,
+}
+
+impl AccountContext {
+    pub fn path() -> Option<PathBuf> {
+        crate::support::local_data_dir().map(|root| root.join(CONTEXT_FILE))
+    }
+
+    pub fn load(path: &Path) -> AccountContext {
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        std::fs::write(path, bytes)
+    }
+
+    pub fn chrome_profile_name(&self) -> &'static str {
+        self.context.chrome_profile_name()
+    }
+
+    pub fn firefox_profile_name(&self) -> &'static str {
+        self.context.firefox_profile_name()
+    }
+
+    pub fn database_file_name(&self) -> String {
+        self.context.database_file().to_owned()
+    }
+}
+
+/// Persist context after login claims are known (consumer tenant → Personal).
+pub fn adopt_from_tenant_id(
+    tenant_id: &str,
+    account_key: impl Into<String>,
+) -> Option<AccountContext> {
+    let context = TeamsContext::from_tenant_id(tenant_id)?;
+    let account = AccountContext {
+        context,
+        account_key: account_key.into(),
+    };
+    if let Some(path) = AccountContext::path() {
+        let _ = account.save(&path);
+    }
+    Some(account)
+}
+
+/// Force the next cold start onto the personal path (consumer token refused on work).
+pub fn adopt_personal(account_key: impl Into<String>) -> AccountContext {
+    let account = AccountContext {
+        context: TeamsContext::Personal,
+        account_key: account_key.into(),
+    };
+    if let Some(path) = AccountContext::path() {
+        let _ = account.save(&path);
+    }
+    account
+}
+
+/// Force the next cold start onto the work path (explicit "switch account" choice, or a
+/// `GetUserRealm.srf` answer that is not a consumer domain).
+pub fn adopt_work(account_key: impl Into<String>) -> AccountContext {
+    let account = AccountContext {
+        context: TeamsContext::Work,
+        account_key: account_key.into(),
+    };
+    if let Some(path) = AccountContext::path() {
+        let _ = account.save(&path);
+    }
+    account
+}
+
+/// Deletes the persisted context, so the next cold start asks for an email again
+/// ("switch account", ADR 0027).
+pub fn clear() {
+    if let Some(path) = AccountContext::path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Loads the persisted context if one is already on disk. Otherwise, if a Work Chromium
+/// profile from before the email-prompt cold start (ADR 0027) is already on disk, adopts Work
+/// for it silently — existing installs keep working without being asked for an email. `None`
+/// only when neither is present, so the caller shows the email prompt.
+pub fn load_or_detect_existing() -> Option<AccountContext> {
+    let context_path = AccountContext::path()?;
+    let profile_root = directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf());
+    load_or_detect_existing_in(&context_path, profile_root.as_deref())
+}
+
+fn load_or_detect_existing_in(
+    context_path: &Path,
+    profile_root: Option<&Path>,
+) -> Option<AccountContext> {
+    if context_path.is_file() {
+        return Some(AccountContext::load(context_path));
+    }
+    let has_work_chrome_profile = profile_root
+        .map(|root| root.join(WORK_CHROME_PROFILE).is_dir())
+        .unwrap_or(false);
+    if !has_work_chrome_profile {
+        return None;
+    }
+    let account = AccountContext {
+        context: TeamsContext::Work,
+        account_key: String::new(),
+    };
+    let _ = account.save(context_path);
+    Some(account)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +215,53 @@ mod tests {
             Some(TeamsContext::Work)
         );
         assert_eq!(TeamsContext::from_tenant_id(""), None);
+    }
+
+    #[test]
+    fn load_or_detect_existing_is_none_without_a_file_or_a_work_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let profile_root = temp.path().join("profiles");
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, Some(&profile_root)),
+            None
+        );
+    }
+
+    #[test]
+    fn load_or_detect_existing_loads_a_persisted_file_without_touching_the_profile_check() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join(CONTEXT_FILE);
+        let account = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "abc".to_owned(),
+        };
+        account.save(&context_path).unwrap();
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, None),
+            Some(account)
+        );
+    }
+
+    #[test]
+    fn load_or_detect_existing_adopts_work_for_an_already_installed_chrome_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let profile_root = temp.path().join("profiles");
+        std::fs::create_dir_all(profile_root.join(WORK_CHROME_PROFILE)).unwrap();
+
+        let detected = load_or_detect_existing_in(&context_path, Some(&profile_root));
+        assert_eq!(
+            detected,
+            Some(AccountContext {
+                context: TeamsContext::Work,
+                account_key: String::new(),
+            })
+        );
+        // Migrating an existing Chrome profile also persists the choice for next time.
+        assert_eq!(
+            AccountContext::load(&context_path).context,
+            TeamsContext::Work
+        );
     }
 }

@@ -1,4 +1,4 @@
-//! Product surfaces allowed for the active Teams context (ADR 0025 / #169).
+//! Product surfaces allowed for the active Teams context (ADR 0027 / #169).
 
 use crate::account_context::TeamsContext;
 
@@ -32,15 +32,15 @@ impl Capabilities {
                 personal_calling: false,
                 mcp_agents: true,
             },
-            // Personal product path: work-only chrome stays off. Chat/calls/MCP stay off until
-            // researched operations land and the same security invariants as work are met.
+            // Personal product path: work-only chrome stays off. Chat list/read/send are
+            // capture-proven; calendar, calling and MCP stay gated.
             TeamsContext::Personal => Self {
                 context,
                 teams_and_channels: false,
                 guest_orgs: false,
                 org_chart: false,
                 work_presence: false,
-                personal_chat: false,
+                personal_chat: true,
                 personal_calendar_graph: false,
                 personal_onedrive_graph: false,
                 personal_calling: false,
@@ -76,6 +76,7 @@ mod tests {
         assert!(!caps.teams_and_channels);
         assert!(!caps.guest_orgs);
         assert!(!caps.mcp_agents);
+        assert!(caps.personal_chat);
         assert!(!caps.calendar());
         assert!(!caps.calls());
     }

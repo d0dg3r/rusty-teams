@@ -1,4 +1,4 @@
-//! Proven personal Teams Free hosts from a sanitised live capture (ADR 0025).
+//! Proven personal Teams Free hosts from a sanitised live capture (ADR 0027).
 //! Thread and account ids are never hard-coded; callers pass conversation ids.
 
 /// Origin of the personal web client.
@@ -9,7 +9,12 @@ pub const CHATSVC_CONVERSATIONS: &str =
     "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations";
 
 /// Conversation list / delta feed (CSA updates).
-pub const CSA_UPDATES: &str = "https://teams.live.com/api/csa/api/v3/teams/users/me/updates";
+/// Initial sync uses `syncToken=0`; an empty syncToken is rejected by the service.
+pub const CSA_UPDATES: &str =
+    "https://teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken=0";
+
+/// Middle-tier people lookup (New chat). Needs the page MSAL `mtsvc` bearer plus SkypeToken.
+pub const PEOPLE_SEARCH_USERS: &str = "https://teams.live.com/api/mt/beta/users/searchUsers";
 
 /// Notes chat id used by the personal client (self notes).
 pub const NOTES_CONVERSATION_ID: &str = "48:notes";
@@ -54,5 +59,6 @@ mod tests {
     fn csa_updates_is_on_teams_live() {
         assert!(CSA_UPDATES.starts_with(PERSONAL_ORIGIN));
         assert!(CSA_UPDATES.contains("/api/csa/"));
+        assert!(CSA_UPDATES.contains("syncToken=0"));
     }
 }

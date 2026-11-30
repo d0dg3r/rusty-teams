@@ -13,11 +13,15 @@ use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
 use crate::launch::{LaunchRequest, Launcher, SystemLauncher};
-use crate::targets::{self, APPS, App, LoginState, Mode, Tab, VersionInfo};
+use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Personal ready check (ADR 0027): a still-valid auth.fl.teams access token in the page
+/// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
+/// return 401 even when the SPA shell is painted.
+const PERSONAL_READY_EXPRESSION: &str = "(async () => { const now = Date.now(); for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); let entry; try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; } if (!entry || entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer') || typeof entry.secret !== 'string' || !entry.secret || Number(entry.expiresOn) * 1000 <= now) continue; if (/auth\\.fl\\.teams\\.microsoft\\.com/i.test(entry.target || '')) return true; } return false; })()";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
@@ -134,6 +138,27 @@ impl Browser {
         Ok(Browser::new(Config::detect()?))
     }
 
+    pub fn detect_with_profile_names(
+        chrome_profile: &str,
+        firefox_profile: &str,
+    ) -> Result<Browser, BrowserError> {
+        Ok(Browser::new(Config::detect_with_profile_names(
+            chrome_profile,
+            firefox_profile,
+        )?))
+    }
+
+    /// Like [`detect_with_profile_names`], launching `teams.live.com` for personal context.
+    pub fn detect_personal(
+        chrome_profile: &str,
+        firefox_profile: &str,
+    ) -> Result<Browser, BrowserError> {
+        Ok(Browser::with_apps(
+            Config::detect_with_profile_names(chrome_profile, firefox_profile)?,
+            &PERSONAL_APPS,
+        ))
+    }
+
     pub fn new(config: Config) -> Browser {
         Browser::with_apps(config, &APPS)
     }
@@ -177,6 +202,13 @@ impl Browser {
         &self.inner.config
     }
 
+    /// The app this profile is managing: `Personal` for a `detect_personal` browser, `Teams`
+    /// otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding Teams,
+    /// so one browser can serve either surface (ADR 0027).
+    fn primary_app(&self) -> App {
+        self.inner.apps.first().copied().unwrap_or(App::Teams)
+    }
+
     /// The shared BiDi session of a Firefox browser; `None` for Chromium.
     pub fn bidi(&self) -> Option<&Bidi> {
         self.inner.bidi.as_ref()
@@ -213,7 +245,7 @@ impl Browser {
         let Ok(tabs) = self.tabs().await else {
             return RendererState::NoTab;
         };
-        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
+        let Some(tab) = targets::app_tab(&tabs, self.primary_app()) else {
             return RendererState::NoTab;
         };
         if let Some(bidi) = &self.inner.bidi {
@@ -377,17 +409,23 @@ impl Browser {
             .unwrap_or(false)
     }
 
-    /// True when the Teams page holds a still-valid access token, plain or decrypted from a
-    /// sealed cache entry. Key names and expired unsealed entries do not count.
+    /// True when the app tab is signed in: for Work, a still-valid MSAL access token (plain or
+    /// decrypted from a sealed cache entry; key names and expired unsealed entries do not
+    /// count). For Personal there is no MSAL cache to read — ADR 0027 checks the same-origin
+    /// session cookie instead, by calling a page that needs it.
     pub async fn teams_sign_in_ready(&self) -> bool {
         let Ok(tabs) = self.tabs().await else {
             return false;
         };
-        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
+        let app = self.primary_app();
+        let Some(tab) = targets::app_tab(&tabs, app) else {
             return false;
         };
         if tab.parked {
             return false;
+        }
+        if app == App::Personal {
+            return self.personal_sign_in_ready(tab).await;
         }
         let ready = self.page_sign_in_ready(tab).await;
         // only forget when no tab at all is proxied, else a plain tab next to a proxied one
@@ -424,6 +462,33 @@ impl Browser {
             .ok()
             .and_then(|value| value.pointer("/result/value").cloned())
             .is_some_and(|value| crate::sign_in_ready::sign_in_ready_from_page(&value))
+    }
+
+    /// Personal (`teams.live.com`) ready check: a fresh auth.fl.teams access token in page
+    /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0027).
+    async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
+        let expression = PERSONAL_READY_EXPRESSION;
+        if let Some(bidi) = &self.inner.bidi {
+            let evaluate = tokio::time::timeout(
+                self.inner.timeouts.probe,
+                bidi.evaluate(&tab.id, expression),
+            );
+            return matches!(evaluate.await, Ok(Ok(Value::Bool(true))));
+        }
+        let url = format!(
+            "ws://127.0.0.1:{}/devtools/page/{}",
+            self.inner.config.port, tab.id
+        );
+        let params = json!({
+            "expression": expression,
+            "returnByValue": true,
+            "awaitPromise": true
+        });
+        cdp_call(&url, "Runtime.evaluate", params, self.inner.timeouts.probe)
+            .await
+            .ok()
+            .and_then(|value| value.pointer("/result/value")?.as_bool())
+            .unwrap_or(false)
     }
 
     pub async fn login_window(&self) -> Result<(), BrowserError> {
@@ -785,6 +850,13 @@ mod tests {
             start_urls(&crate::targets::PERSONAL_APPS, false),
             ["https://teams.live.com/"]
         );
+    }
+
+    #[test]
+    fn personal_ready_expression_checks_for_an_auth_fl_teams_access_token() {
+        assert!(PERSONAL_READY_EXPRESSION.contains("auth\\.fl\\.teams\\.microsoft\\.com"));
+        assert!(PERSONAL_READY_EXPRESSION.contains("AccessToken"));
+        assert!(PERSONAL_READY_EXPRESSION.contains("expiresOn"));
     }
 
     #[test]
