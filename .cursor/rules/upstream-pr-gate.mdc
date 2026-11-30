@@ -27,3 +27,25 @@ OpenSpec and Forgejo stay on `origin` only. Upstream PRs are thin product slices
 4. **Screenshot.** UI paths (`crates/app/src/views|settings|components|widgets/`, `crates/app/src/*_view.rs`, `locales/`) need a `--demo` or `scripts/headless-shot.sh` image in the body, or exactly `- [x] No visible change` plus a reason. No real Teams data.
 
 The rest of the body (title, Tests, Scope) is the same `AGENTS.md` section.
+
+## STOP — labels on `danieldaeschle/rusty-teams`
+
+Set labels in the same turn as `gh issue create` or `gh pr ready`. Do not wait to be asked. Forgejo issues and PRs are out of scope. Never create a new label name.
+
+| Kind | Labels |
+|---|---|
+| Type (exactly one, from the title) | `fix` → `bug`, `feat` → `enhancement`, `docs` → `documentation`. Other types (`refactor`, `chore`, `test`, `ci`, `perf`, `build`) get no type label. |
+| Area (existing only, several allowed) | `area: chat`, `area: calls`, `area: calendar`, `area: sign-in`, `area: sharing`, `area: search`, `area: updates`, `area: agents`. First signal is the title scope, confirmed by paths. None fit → none. |
+| Platform (only when the change is OS-bound) | `platform: linux`, `platform: macos`, `platform: windows`. |
+| PR status when ready | After `python3 .github/scripts/pr_gate.py --dry-run <n>` prints «ready for review», set `status: ready`. If `status: needs review` is still on (gate bot), remove it. Finished PRs carry `status: ready` only among status labels. |
+| Never set yourself | `status: accepted` (maintainer on the issue), `status: in review`, `status: changes requested`, `status: backlog`, `gate: no visual`, `gate: skip`. |
+| Issues we open | Same type, area, and platform. Leave `status: accepted` and `status: ready` alone. |
+
+### Catch-up («schau die von heute an»)
+
+When asked to label today's (or a named date / number / «the open ones») issues and PRs, apply the same map without asking again:
+
+1. Source `danieldaeschle/rusty-teams`, author `d0dg3r`. «Today» is `Europe/Zurich`. Include items created or updated that day. Forgejo stays out.
+2. Add the missing type, missing `area:*`, and missing `platform:*`. Leave labels that already match. Do not touch or remove maintainer labels (`status: accepted`, `status: in review`, `status: changes requested`, `gate:*`).
+3. `status: ready` only on a non-draft PR whose gate says «ready for review». A draft or a red gate gets type and area, never `status: ready`.
+4. Report briefly what each item received and what was skipped and why.
