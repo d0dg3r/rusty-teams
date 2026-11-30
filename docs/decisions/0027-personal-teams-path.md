@@ -26,7 +26,7 @@ Observing the lawful web client and implementing an independent interoperable cl
 ## Consequences
 
 - Personal users stop looping and see that a work or school account is required until #169 lands. The banner's sign-in action lets them switch to a work account without deleting the profile.
-- Until the `teams.live.com` protocol is captured, only `--demo-personal` runs the personal context. Context detection, the personal browser profile and the personal database are not wired into a live start yet.
+- A sanitised capture documents chatsvc `consumer` message read/write and CSA updates on `teams.live.com` (`docs/research/internal-endpoints.md`). `chatsvc::personal` page-fetches those paths with cookies in the Personal tab. Live app start still refuses personal accounts until #169 is accepted and the personal browser profile is wired; only `--demo-personal` runs the personal UI context today.
 - Implementation is staged and blocked on `#169` `status: accepted` for feature PRs.
 - Maintenance cost rises: two protocol stacks. Undocumented consumer endpoints can break without notice.
 - Multi-account UI stays out of #169. Guest org switch remains work-only.

@@ -1,4 +1,4 @@
-//! Operation surface for personal Teams Free. Wire formats stay empty until research lands.
+//! Operation surface for personal Teams Free. Paths come from a sanitised capture.
 
 use std::fmt;
 
@@ -42,6 +42,14 @@ impl PersonalOperation {
             Self::CallSignalling => "call_signalling",
         }
     }
+
+    /// True when a sanitised capture documented host, method and (for reads) JSON shape.
+    pub fn is_researched(self) -> bool {
+        matches!(
+            self,
+            Self::ListConversations | Self::ReadMessages | Self::SendMessage
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +89,11 @@ impl PersonalProtocol {
     }
 
     pub fn ensure_researched(&self, operation: PersonalOperation) -> Result<()> {
-        Err(PersonalError::NotResearched(operation))
+        if operation.is_researched() {
+            Ok(())
+        } else {
+            Err(PersonalError::NotResearched(operation))
+        }
     }
 }
 
@@ -90,18 +102,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_operation_is_blocked_until_researched() {
+    fn researched_ops_pass() {
         let protocol = PersonalProtocol::new();
         assert!(protocol.requires_page_fetch());
         for operation in [
             PersonalOperation::ListConversations,
+            PersonalOperation::ReadMessages,
             PersonalOperation::SendMessage,
-            PersonalOperation::CallSignalling,
         ] {
-            assert_eq!(
-                protocol.ensure_researched(operation),
-                Err(PersonalError::NotResearched(operation))
-            );
+            assert!(protocol.ensure_researched(operation).is_ok());
         }
+    }
+
+    #[test]
+    fn unresearched_ops_stay_blocked() {
+        let protocol = PersonalProtocol::new();
+        assert_eq!(
+            protocol.ensure_researched(PersonalOperation::CallSignalling),
+            Err(PersonalError::NotResearched(
+                PersonalOperation::CallSignalling
+            ))
+        );
     }
 }

@@ -189,9 +189,33 @@ Teams on the web links (opened in a window, not requested by us): `crates/app-st
 
 Roadmap mentions Teams «push event 128» for meeting start reminders. No host/path is listed here because the event is **not proven** in captures or in the fork realtime parser (`EventKind` has no calendar-reminder kind). Reminder SoT remains Graph `reminderView` (see Graph section above). Research note: `docs/research/meeting-reminder-push.md`.
 
-## Personal Teams Free (not listed yet)
+## Personal Teams Free
 
-No `teams.live.com` / `msgapi.teams.live.com` rows are committed here yet. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0027 require a sanitised live capture of the consumer web client before hosts, auth headers and paths are added. Until then the work path refuses personal accounts (`AADSTS9002332` → `UnsupportedAccount`).
+Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, account ids, thread ids, tokens and response bodies are not stored. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0027. The work path still refuses this account until live personal start is wired (`AADSTS9002332` → `UnsupportedAccount`). Page-fetch only; `NativeHttp` stays work-only.
+
+| Host + path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `teams.live.com/v2/` | GET | `crates/session/src/app.rs` (`App::Personal`) | personal web app | R | no |
+| `login.microsoftonline.com/consumers/oauth2/v2.0/authorize` | GET | (browser) | consumer sign-in | R | no |
+| `login.microsoftonline.com/consumers/oauth2/v2.0/token` | POST | (browser) | consumer token | R | no |
+| `login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/oauth2/v2.0/token` | POST | (browser) | same token, consumer tenant | R | no |
+| `teams.live.com/api/auth/v2.0/authz/consumer` | POST | (browser) | consumer authz | R | no |
+| `us-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token | R | no |
+| `experimental-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token, second host | R | no |
+| `teams.live.com/api/mt/beta/users/me/` | GET | (browser) | own profile | R | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages` | GET, POST | `crates/chatsvc/src/personal/` | read and send messages. `{thread}` not stored | R/W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48:notes/messages` | GET, POST | `crates/chatsvc/src/personal/` | notes chat messages | R/W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/properties` | PUT | `crates/chatsvc/src/personal/hosts.rs` | conversation properties | W | no |
+| `teams.live.com/api/csa/api/v3/teams/users/me/updates` | GET | `crates/chatsvc/src/personal/` | conversation list / updates | R | no |
+| `teams.live.com/api/mt/v2.0/me/calendars/default/calendarView` | GET | (not wired) | personal calendar view | R | no |
+| `teams.live.com/ups/global/v1/presence/getpresence/` | POST | (not wired) | presence | R | no |
+| `teams.live.com/ups/global/v1/me/endpoints/` | PUT | (not wired) | presence endpoint | W | no |
+| `go.trouter.teams.microsoft.com/` | GET | (browser) | Trouter bootstrap | R | no |
+| `wss://*.trouter.skype.com/v4/c` | WS | (browser) | realtime after bootstrap | R | no |
+| `teams.microsoft.com/registrar/prod/v2/registrations` | POST | (browser) | Trouter registration | R | no |
+
+Message list JSON matches the work chatsvc shape (`messagetype`, `content`, `from`, `originalarrivaltime`, …). CSA updates expose `chats[].id`. Auth header names for SkypeToken on these GETs were not committed; page-fetch uses same-origin cookies from the `teams.live.com` tab. `msgapi.teams.live.com` was not called.
+
 
 ## Open follow-ups
 
