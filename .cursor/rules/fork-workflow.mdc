@@ -33,6 +33,9 @@ Dieses Repo ist Joes Produktlinie. Remotes und Rollen:
   1. Branch auf **Forgejo** pushen (`git push -u origin HEAD` bzw. `git push origin HEAD:pr/…`).
   2. Warten, bis der Push-Mirror denselben Branch auf `d0dg3r/rusty-teams` angelegt hat.
   3. PR von diesem gespiegelten Branch nach `danieldaeschle/rusty-teams`.
+  4. Labels im selben Zug wie `gh pr ready` setzen (Rule `upstream-pr-gate`, «STOP — labels»): Art aus dem Titel, `area:*`, bei OS-Bindung `platform:*`, und `status: ready` wenn das Gate «ready for review» sagt. Nie `status: accepted` oder `gate:*` selbst setzen.
+- Issues auf `danieldaeschle/rusty-teams`: dieselben Labels (Art, Bereich, Plattform) beim Anlegen. `status: accepted` und `status: ready` nicht anfassen. Forgejo-Issues sind aussen vor.
+- Nachzieh-Auftrag («schau die Issues und PRs von heute an und setze die Labels», oder Datum / Nummer / «die offenen»): dieselbe Liste auf die eigenen Upstream-Items dieses Tages anwenden, ohne nachzufragen. Details und Berichtspflicht stehen in `upstream-pr-gate` unter «Catch-up».
 
 ### Push-Mirror vs. Upstream-PR-Branches (Gesetz)
 
