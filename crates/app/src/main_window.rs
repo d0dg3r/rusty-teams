@@ -45,6 +45,7 @@ pub fn current(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 /// The next close of the main window goes to the tray instead of quitting.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn mark_hiding(cx: &mut App) {
     if let Some(main) = main_mut(cx) {
         main.hiding = true;
@@ -58,6 +59,7 @@ pub fn closes_into_tray(cx: &App) -> bool {
 }
 
 /// Closes the main window into the tray. Deferred: the window's views may be on the stack.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn hide(cx: &mut App) {
     let Some(handle) = current(cx) else {
         return;
@@ -115,6 +117,7 @@ pub fn note_closed(window_id: WindowId, cx: &mut App) -> bool {
 }
 
 /// Whether the main window is currently closed into the tray.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn is_hidden(cx: &App) -> bool {
     cx.try_global::<MainWindow>()
         .is_some_and(|main| main.handle.is_none())
