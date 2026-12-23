@@ -303,24 +303,51 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
         .device
         .create_command_encoder(&Default::default());
     encoder.copy_buffer_to_buffer(&src, 0, &readback, 0, size as u64);
-    let timeout_res = effects.effects.gpu.finish_with_wait(
-        encoder,
-        &readback,
-        size,
-        Duration::ZERO,
-        &mut effects.effects.in_flight,
-        |_| {},
-    );
+    let timeout_res = {
+        let mut in_flight = effects
+            .effects
+            .gpu
+            .compose_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        effects.effects.gpu.finish_with_wait(
+            encoder,
+            &readback,
+            size,
+            Duration::ZERO,
+            &mut in_flight,
+            |_| {},
+        )
+    };
     if matches!(timeout_res, Err(GpuError::Timeout)) {
         assert!(
             effects.gpu.check().is_ok(),
             "transient timeout must not poison the shared GPU device"
         );
         assert!(
-            effects.in_flight.is_some(),
-            "timed-out submission must be retained for non-blocking polling"
+            effects
+                .gpu
+                .compose_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some(),
+            "timed-out submission must be retained on Shared for non-blocking polling"
         );
         effects.pool.discard("cells readback");
+        // A restarted camera worker sharing the same Shared GPU context must see Busy while
+        // the prior worker's submission is still pending, never stacking behind it.
+        let mut restarted = GpuEffects::new().expect("restarted camera worker");
+        assert!(Arc::ptr_eq(&effects.gpu, &restarted.gpu));
+        let mut restarted_buf = frame();
+        let restarted_res = restarted.compose(&mut restarted_buf, &mask(), None);
+        if matches!(restarted_res, Err(GpuError::Busy)) {
+            assert!(matches!(
+                effects.poll_in_flight(),
+                Ok(GpuPollStatus::Pending | GpuPollStatus::Ready)
+            ));
+        } else {
+            restarted_res.expect("restarted worker only proceeds once prior submission finished");
+        }
         let deadline = Instant::now() + Duration::from_secs(5);
         while matches!(effects.poll_in_flight(), Ok(GpuPollStatus::Pending)) {
             assert!(
@@ -330,7 +357,12 @@ fn transient_timeout_does_not_poison_device_and_recovers_on_next_frame() {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
-            effects.in_flight.is_none(),
+            effects
+                .gpu
+                .compose_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
             "completed submission must be cleared after poll_in_flight returns Ready"
         );
     }

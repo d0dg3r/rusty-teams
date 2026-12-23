@@ -91,18 +91,21 @@ struct Background {
     mode: BackgroundMode,
     picture: Option<Arc<BackgroundPicture>>,
     request: u64,
+    activation: u64,
 }
 
 impl Background {
-    /// Returns `true` when background transitions from non-`Enabled` to `Enabled`.
-    fn set_enabled(&mut self, enabled: bool) -> bool {
+    /// Updates `mode` and bumps `activation` when transitioning from non-`Enabled` to `Enabled`.
+    fn set_enabled(&mut self, enabled: bool) {
         let was_enabled = self.mode == BackgroundMode::Enabled;
         self.mode = if enabled {
             BackgroundMode::Enabled
         } else {
             BackgroundMode::Off
         };
-        enabled && !was_enabled
+        if enabled && !was_enabled {
+            self.activation += 1;
+        }
     }
 
     fn wait(&mut self) {
@@ -128,9 +131,7 @@ impl PictureLoad {
         if background.mode == BackgroundMode::Pending && background.request == self.request {
             background.picture = Some(Arc::new(picture?));
             background.mode = BackgroundMode::Enabled;
-            settings
-                .background_activation
-                .fetch_add(1, Ordering::Relaxed);
+            background.activation += 1;
         }
         Ok(())
     }
@@ -189,7 +190,6 @@ const MAX_COMPOSITOR_EVENTS: usize = 64;
 #[derive(Default)]
 pub struct BlurSettings {
     background: Mutex<Background>,
-    background_activation: AtomicU64,
     standout: AtomicBool,
     average_micros: AtomicU32,
     steps: Mutex<EffectSteps>,
@@ -213,23 +213,22 @@ impl BlurSettings {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        let mut background = self.background.lock().expect("background lock");
-        if background.set_enabled(enabled) {
-            self.background_activation.fetch_add(1, Ordering::Relaxed);
-        }
+        self.background
+            .lock()
+            .expect("background lock")
+            .set_enabled(enabled);
     }
 
     pub(crate) fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
         let mut background = self.background.lock().expect("background lock");
         background.picture = picture;
-        if background.set_enabled(enabled) {
-            self.background_activation.fetch_add(1, Ordering::Relaxed);
-        }
+        background.set_enabled(enabled);
     }
 
-    /// Monotonic counter incremented each time background transitions into `Enabled`.
-    pub(crate) fn background_activation(&self) -> u64 {
-        self.background_activation.load(Ordering::Relaxed)
+    /// Reads the background mode and activation counter atomically under one lock.
+    pub(crate) fn background_state(&self) -> (BackgroundMode, u64) {
+        let background = self.background.lock().expect("background lock");
+        (background.mode, background.activation)
     }
 
     pub fn wait_for_background(&self) {

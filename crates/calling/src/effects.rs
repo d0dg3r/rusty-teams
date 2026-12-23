@@ -157,7 +157,7 @@ impl EffectsStage {
     }
 
     fn with_gpu_controller(settings: Arc<BlurSettings>, gpu: GpuCompositorController) -> Self {
-        let last_background_activation = settings.background_activation();
+        let (_, last_background_activation) = settings.background_state();
         EffectsStage {
             blur: BlurStage::new(settings.clone()),
             settings,
@@ -184,14 +184,13 @@ impl EffectsStage {
 
     pub fn apply(&mut self, mut buffer: I420Buffer, camera_mask: CameraMask) -> I420Buffer {
         let effects = self.settings.effects();
-        let background = self.settings.background();
-        let background_activation = self.settings.background_activation();
+        let (background, background_activation) = self.settings.background_state();
         if background == BackgroundMode::Enabled
             && background_activation != self.last_background_activation
         {
             self.gpu.cancel_cooldown();
+            self.last_background_activation = background_activation;
         }
-        self.last_background_activation = background_activation;
         let blur = background != BackgroundMode::Off;
         let standout = self.settings.standout();
         let pending = background == BackgroundMode::Pending;

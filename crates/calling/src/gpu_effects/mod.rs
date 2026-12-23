@@ -134,8 +134,9 @@ struct Shared {
     queue: wgpu::Queue,
     adapter_name: String,
     failed: Arc<AtomicBool>,
-    /// Non-blocking guard serializing GPU compose execution across overlapping camera workers.
-    compose_lock: Mutex<()>,
+    /// Non-blocking guard serializing GPU compose execution and tracking any unfinished
+    /// timed-out submission across camera restarts on the shared `wgpu::Queue`.
+    compose_lock: Mutex<Option<wgpu::SubmissionIndex>>,
     matte: wgpu::ComputePipeline,
     cells: wgpu::ComputePipeline,
     prep: wgpu::ComputePipeline,
@@ -172,7 +173,7 @@ fn shared() -> Result<(Arc<Shared>, bool), GpuError> {
     open_or_reuse_shared(&mut slot, |shared| shared.check().is_ok(), Shared::open)
 }
 
-fn try_lock_compose(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, GpuError> {
+fn try_lock_compose<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>, GpuError> {
     match lock.try_lock() {
         Ok(guard) => Ok(guard),
         Err(TryLockError::WouldBlock) => Err(GpuError::Busy),
@@ -188,8 +189,6 @@ pub struct GpuEffects {
     picture: Option<PictureOnGpu>,
     /// Reusable staging buffer for uploading packed `f32` slices without per-frame allocations.
     upload_scratch: Vec<u8>,
-    /// Submission retained after a wait timeout so subsequent frames can poll non-blocking.
-    in_flight: Option<wgpu::SubmissionIndex>,
 }
 
 /// Linux [`GpuCompositorFactory`] backed by [`GpuEffects`].
@@ -411,7 +410,7 @@ impl Shared {
             device,
             queue,
             failed,
-            compose_lock: Mutex::new(()),
+            compose_lock: Mutex::new(None),
         };
         shared.check()?;
         Ok(shared)
@@ -422,6 +421,35 @@ impl Shared {
             Err(GpuError::Device("a GPU command failed".into()))
         } else {
             Ok(())
+        }
+    }
+
+    fn poll_submission(
+        &self,
+        in_flight: &mut Option<wgpu::SubmissionIndex>,
+    ) -> Result<GpuPollStatus, GpuComposeError> {
+        self.check()?;
+        let Some(submission) = in_flight.clone() else {
+            return Ok(GpuPollStatus::Ready);
+        };
+        match self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::ZERO),
+        }) {
+            Ok(_) => {
+                self.check()?;
+                *in_flight = None;
+                Ok(GpuPollStatus::Ready)
+            }
+            Err(wgpu::PollError::Timeout) => {
+                self.check()?;
+                Ok(GpuPollStatus::Pending)
+            }
+            Err(other) => {
+                self.failed.store(true, Ordering::Relaxed);
+                *in_flight = None;
+                Err(GpuComposeError::Device(other.to_string()))
+            }
         }
     }
 
@@ -506,7 +534,6 @@ impl GpuEffects {
             pool: Pool::default(),
             picture: None,
             upload_scratch: Vec::new(),
-            in_flight: None,
         })
     }
 
@@ -635,10 +662,16 @@ impl GpuEffects {
             return Err(GpuError::Layout);
         }
 
-        // Prevent an overlapping camera worker (e.g. after a detached EffectsThread::drop)
-        // from submitting concurrently onto the same shared wgpu::Queue.
+        // Prevent an overlapping or newly restarted camera worker from submitting concurrently
+        // onto the same shared wgpu::Queue or stacking behind an unfinished timed-out submission.
         let shared = self.gpu.clone();
-        let _compose_guard = try_lock_compose(&shared.compose_lock)?;
+        let mut in_flight = try_lock_compose(&shared.compose_lock)?;
+        if matches!(
+            shared.poll_submission(&mut in_flight)?,
+            GpuPollStatus::Pending
+        ) {
+            return Err(GpuError::Busy);
+        }
 
         // The matte and the cell means it and the planes have on the background grid.
         let settings = RefineSettings::default();
@@ -1018,17 +1051,13 @@ impl GpuEffects {
             );
         }
         let (luma, blue, red) = buffer.data_mut();
-        let result = self.gpu.finish(
-            encoder,
-            &output_readback,
-            total,
-            &mut self.in_flight,
-            |bytes| {
+        let result = self
+            .gpu
+            .finish(encoder, &output_readback, total, &mut in_flight, |bytes| {
                 for (index, plane) in [luma, blue, red].into_iter().enumerate() {
                     copy_from_readback(&bytes[offsets[index]..][..plane_sizes[index]], plane);
                 }
-            },
-        );
+            });
         if matches!(result, Err(GpuError::Timeout)) {
             self.pool.discard("output readback");
         }
@@ -1052,28 +1081,10 @@ impl GpuCompositor for GpuEffects {
 
     fn poll_in_flight(&mut self) -> Result<GpuPollStatus, GpuComposeError> {
         self.check()?;
-        let Some(submission) = self.in_flight.clone() else {
-            return Ok(GpuPollStatus::Ready);
+        let Ok(mut in_flight) = try_lock_compose(&self.gpu.compose_lock) else {
+            return Ok(GpuPollStatus::Pending);
         };
-        match self.gpu.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::ZERO),
-        }) {
-            Ok(_) => {
-                self.check()?;
-                self.in_flight = None;
-                Ok(GpuPollStatus::Ready)
-            }
-            Err(wgpu::PollError::Timeout) => {
-                self.check()?;
-                Ok(GpuPollStatus::Pending)
-            }
-            Err(other) => {
-                self.gpu.failed.store(true, Ordering::Relaxed);
-                self.in_flight = None;
-                Err(GpuComposeError::Device(other.to_string()))
-            }
-        }
+        self.gpu.poll_submission(&mut in_flight)
     }
 
     fn mark_failed(&self) {
